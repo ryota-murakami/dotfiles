@@ -2,7 +2,8 @@
  * What some CSS loads: the target of each `url(…)`, the strings of `image-set(…)`, and `@import`'s
  * string, quotes trimmed, without the tabs and line feeds a URL drops. A reference within the
  * document (`url(#arrow)`, how a diagram points at its own markers and gradients) loads nothing, and
- * neither does the format an image-set names for a picture (`type("image/png")`).
+ * neither does the format an image-set names for a picture (`type("image/png")`). Data written where
+ * a format's name goes is still told: a reader of this list checks data wherever it stands.
  *
  * Why it exists: a Handout carries only what was checked, so every reader of CSS has to find what a
  * browser would load, however it is spelled (`u\\72l(` is `url(`). Called by
@@ -29,7 +30,7 @@ export function cssLoads(written: string): string[] {
   const imports: string[] = []
   // What each function or parenthesis still open is. The strings of an image-set load, also the ones
   // inside a function of its own (an option before a picture may be one, like a gradient); the string
-  // of a type() is the name of a format (`type("image/png")`), which loads nothing
+  // of a type() is the name of a format (`type("image/png")`), which loads nothing, unless it is data
   const open: OpenGroup[] = []
   tokens.forEach((token, position) => {
     const next = tokens[position + 1]
@@ -49,7 +50,8 @@ export function cssLoads(written: string): string[] {
         open.pop()
         break
       case 'string':
-        if (open.includes('image-set') && open.at(-1) !== 'type') sets.push(token.value)
+        if (open.includes('image-set') && (open.at(-1) !== 'type' || isData(token.value)))
+          sets.push(token.value)
         break
       case 'at':
         // @import's string may follow at once or after comments, which are no tokens
@@ -65,6 +67,21 @@ export function cssLoads(written: string): string[] {
   return [...urls, ...sets, ...imports]
     .map((target) => withoutEdgeControls(target).replace(/[\t\n\r]/g, ''))
     .filter((target) => target !== '' && !target.startsWith('#'))
+}
+
+/**
+ * Whether a string of CSS is data written into the document: a `data:` URI, after the white space and
+ * control characters a URL reader drops. Called by {@link cssLoads} for the string of a `type(…)`.
+ *
+ * @param target - A string as CSS holds it.
+ * @returns Whether it is data rather than a format's name.
+ *
+ * @example
+ * isData(' data:image/png;base64,iVBOR') // true
+ * isData('image/png')                    // false
+ */
+function isData(target: string): boolean {
+  return /^data:/i.test(withoutEdgeControls(target))
 }
 
 /**
