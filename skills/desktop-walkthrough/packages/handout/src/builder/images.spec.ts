@@ -1533,6 +1533,59 @@ test('a key in the tables a WOFF2 font compresses stops the export: the stream i
   ])
 })
 
+test('fonts one drawing carries that inflate past 20 MB together stop the export, however small each one is', async () => {
+  // Arrange: two fonts of a few kilobytes, each with one table that inflates to 12 MB
+  const firstTable = new Uint8Array(12 * 1024 * 1024)
+  const secondTable = new Uint8Array(12 * 1024 * 1024 + 1)
+  const first = bytesToBase64(woff(deflateSync(firstTable), firstTable.length, new Uint8Array()))
+  const second = bytesToBase64(woff(deflateSync(secondTable), secondTable.length, new Uint8Array()))
+  const drawing = `<svg xmlns="http://www.w3.org/2000/svg"><style>@font-face { font-family: Hand; src: url(data:font/woff;base64,${first}) } @font-face { font-family: Brush; src: url(data:font/woff;base64,${second}) }</style><text font-family="Hand">図</text></svg>`
+  const host = hostWithFiles({ '/r/pages/lettered.svg': toBase64(drawing) })
+
+  // Act
+  const result = await embedImages(
+    page('![図](lettered.svg)\n'),
+    '<p><img src="lettered.svg"></p>',
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+    'page 3:1: the image lettered.svg carries a font whose compressed text cannot be checked for secrets (too-large): carry the font as OTF or TTF, or leave it out',
+  ])
+})
+
+test('a picture inside a drawing inflates within the drawing’s limit: with the drawing’s font past 20 MB, the export stops', async () => {
+  // Arrange: a font whose table inflates to 12 MB, and a PNG whose compressed text inflates to 12 MB
+  const table = new Uint8Array(12 * 1024 * 1024)
+  const font = bytesToBase64(woff(deflateSync(table), table.length, new Uint8Array()))
+  const comment = new Uint8Array([
+    ...new TextEncoder().encode('Comment'),
+    0,
+    0,
+    ...deflateSync(new Uint8Array(12 * 1024 * 1024)),
+  ])
+  const picture = bytesToBase64(pngWith([['zTXt', comment]]))
+  const drawing = `<svg xmlns="http://www.w3.org/2000/svg"><style>@font-face { font-family: Hand; src: url(data:font/woff;base64,${font}) }</style><image href="data:image/png;base64,${picture}"/></svg>`
+  const host = hostWithFiles({ '/r/pages/nested.svg': toBase64(drawing) })
+
+  // Act
+  const result = await embedImages(
+    page('![図](nested.svg)\n'),
+    '<p><img src="nested.svg"></p>',
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+    'page 3:1: the image nested.svg carries a picture that carries compressed text that cannot be checked for secrets (too-large); save the picture again without its metadata',
+  ])
+})
+
 test('a font whose compressed parts cannot be found or inflated stops the export: its text could not be checked', async () => {
   // Arrange: a WOFF2 cut after its signature, and one whose stream is no Brotli data
   const cutOff = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01, 0x00, 0x00])
