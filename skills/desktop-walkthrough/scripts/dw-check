@@ -8,7 +8,8 @@
 # and shellcheck: a block pasted into cmd_say stopped every `dw say` with "src: unbound variable".
 # These cases run the functions. dw uses BSD stat and date, so scripts/check runs this file on macOS.
 #
-# Usage: scripts/dw-check   exit 0 when every case passed
+# Usage: scripts/dw-check   exit 0 when no case failed (a case this machine cannot set up is said to
+#                           be not checked, and counted in the last line)
 set -u
 cd "$(dirname "$0")/.." || exit 1
 failures=0
@@ -709,17 +710,38 @@ else
   fail "page whose earlier file had a list (exit $code: $out): $(/bin/ls -le "$dir/pages" | tr '\n' ' ')"
 fi
 # Nor do bits name a group: a page its own group read (640) would be readable by the folder's group
-# once replaced, which is another one. The case needs a second group this account can give a file to.
-# Without one the page keeps its group, and its bits rightly, so nothing here is checked: said
+# once replaced, which is another one. The case needs a second group of this account to give the page
+# to. An account in the folder's group alone has none: the page would rightly keep its group and its
+# bits, so the case says it is not checked. Anything else that stops the fixture is a failure, with
+# what was said: a page that cannot be given its bits (it is not there), a group that cannot be
+# read, a page that none of the other groups takes
 dir=$(two_page_record page-group)
-folder_group=$(/usr/bin/stat -f %g "$dir/pages")
+folder_group=$(/usr/bin/stat -f %g "$dir/pages" 2> /dev/null)
 other_group=""
-for group in $(id -G); do
-  if [ "$group" != "$folder_group" ]; then other_group="$group"; break; fi
-done
-chmod 640 "$dir/pages/01-一枚目.md"
-if [ -z "$other_group" ] || ! chgrp "$other_group" "$dir/pages/01-一枚目.md" 2> /dev/null; then
-  unchecked "a page whose earlier file belonged to another group: this account has no second group to give a file to"
+other_groups=0
+# What stopped the fixture, when something did
+broke=""
+if ! said=$(chmod 640 "$dir/pages/01-一枚目.md" 2>&1); then
+  broke="its page could not be given its bits: $said"
+elif [ -z "$folder_group" ]; then
+  broke="the group of its pages folder could not be read"
+elif ! account_groups=$(id -G) || [ -z "$account_groups" ]; then
+  broke="this account's groups could not be read (id -G)"
+else
+  for group in $account_groups; do
+    [ "$group" != "$folder_group" ] || continue
+    other_groups=$((other_groups + 1))
+    # The first of them that takes the page
+    if said=$(chgrp "$group" "$dir/pages/01-一枚目.md" 2>&1); then other_group="$group"; break; fi
+  done
+  if [ "$other_groups" != 0 ] && [ -z "$other_group" ]; then
+    broke="none of this account's $other_groups other group(s) took the page: $said"
+  fi
+fi
+if [ -n "$broke" ]; then
+  fail "page whose earlier file had another group: the fixture broke: $broke"
+elif [ "$other_groups" = 0 ]; then
+  unchecked "a page whose earlier file belonged to another group: this account is in one group, the folder's"
 else
   printf '%s' "$dir" > "$DW_HOME/record_dir"
   in_dw record_page 1 "一枚目" "$scratch/panel-source.md" "" quiet
@@ -2064,10 +2086,12 @@ else
 fi
 
 echo
+not_checked=""
+if [ "$unchecked_cases" != 0 ]; then not_checked=" ($unchecked_cases not checked)"; fi
 if [ "$failures" != 0 ]; then
-  echo "dw-check: $failures case(s) failed"
-elif [ "$unchecked_cases" != 0 ]; then
-  echo "dw-check: every case this machine could set up passed ($unchecked_cases not checked)"
+  echo "dw-check: $failures case(s) failed$not_checked"
+elif [ -n "$not_checked" ]; then
+  echo "dw-check: every case this machine could set up passed$not_checked"
 else
   echo "dw-check: every case passed"
 fi
