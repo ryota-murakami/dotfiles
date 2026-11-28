@@ -76,10 +76,25 @@ without_scratch() {
   "$@"
 }
 
-# chmod as it is where a file's permission bits cannot be set (an ACL that denies it): it fails and
-# changes nothing. Then "$@"
-mode_cannot_be_set() {
-  chmod() { return 1; }
+# chmod as it is where the permission bits of a file cannot be set (an ACL that denies it): for a file
+# whose name matches the pattern FILES it fails and changes nothing; for any other it is chmod. Then
+# the rest of "$@"
+mode_cannot_be_set_for() {
+  DW_CHECK_NO_CHMOD="$1"
+  shift
+  chmod() {
+    # The pattern is one on purpose
+    # shellcheck disable=SC2254
+    case "${*: -1}" in $DW_CHECK_NO_CHMOD) return 1 ;; esac
+    command chmod "$@"
+  }
+  "$@"
+}
+
+# stat as it is when a file's permission bits cannot be read: dw calls it by its full path, and here
+# that call fails. Then "$@"
+mode_cannot_be_read() {
+  /usr/bin/stat() { return 1; }
   "$@"
 }
 
@@ -536,7 +551,7 @@ fi
 dir=$(two_page_record private-sections-kept)
 chmod 600 "$dir/pages/sections.tsv"
 printf '%s' "$dir" > "$DW_HOME/record_dir"
-in_dw mode_cannot_be_set record_page 1 "新しい題" "$scratch/plain-body.md" "" quiet
+in_dw mode_cannot_be_set_for '*sections.tsv.part.*' record_page 1 "新しい題" "$scratch/plain-body.md" "" quiet
 if [ "$code" = 1 ] && grep -q 'sections.tsv could not be saved' <<< "$out" && [ "$(/usr/bin/stat -f %Lp "$dir/pages/sections.tsv")" = 600 ] \
   && [ "$(cat "$dir/pages/sections.tsv")" = "$(printf '1\t\n2\t')" ] && [ -f "$dir/pages/01-一枚目.md" ] && [ ! -e "$dir/pages/01-新しい題.md" ]; then
   pass "a save that cannot give the new index the private index's permissions stops: the index and the page stay as they were"
@@ -560,6 +575,133 @@ if [ "$saved" = "0/" ] && [ "$(cat "$scratch/staged-mode")" = 600 ] && [ "$(/usr
   pass "the index is staged in a file others cannot read; a new index is published with the usual permissions"
 else
   fail "staged index permissions (the save $saved; private_file exit $code: $out): staged $(cat "$scratch/staged-mode" 2>/dev/null), published $(/usr/bin/stat -f %Lp "$dir/pages/sections.tsv" 2>/dev/null)"
+fi
+# A new page gets the permission bits a plain write gives a file, as the record's other files have
+# (644 under umask 022), whatever the bits of the panel's own source; a page shown again keeps the
+# bits its earlier file had, the tightest of them when the number had two files
+dir=$(two_page_record page-modes)
+printf '# 三枚目\n' > "$scratch/panel-source.md"
+chmod 600 "$scratch/panel-source.md"
+chmod 600 "$dir/pages/01-一枚目.md"
+# Page 2 under two spellings, 644 and 640, whatever umask this file runs under
+chmod 644 "$dir/pages/02-二枚目.md"
+cp -p "$dir/pages/02-二枚目.md" "$dir/pages/002-別の綴り.md"
+chmod 640 "$dir/pages/002-別の綴り.md"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+umask_before=$(umask)
+umask 022
+in_dw record_page 3 "三枚目" "$scratch/panel-source.md" "" quiet
+new_page="$code/$(/usr/bin/stat -f %Lp "$dir/pages/03-三枚目.md" 2>&1)"
+in_dw record_page 1 "直した一枚目" "$scratch/panel-source.md" "" quiet
+private_page="$code/$(/usr/bin/stat -f %Lp "$dir/pages/01-直した一枚目.md" 2>&1)"
+in_dw record_page 2 "二枚目" "$scratch/panel-source.md" "" quiet
+umask "$umask_before"
+if [ "$new_page" = "0/644" ] && [ "$private_page" = "0/600" ] && [ "$code" = 0 ] \
+  && [ "$(/usr/bin/stat -f %Lp "$dir/pages/02-二枚目.md" 2>&1)" = 640 ]; then
+  pass "a new page gets the usual permissions; a page shown again keeps those its earlier file had, the tightest of two"
+else
+  fail "page permissions (new $new_page; private $private_page; two files $code/$(/usr/bin/stat -f %Lp "$dir/pages/02-二枚目.md" 2>&1)): $out"
+fi
+# When the page cannot be given those bits (chmod fails), the save stops and the private page stays:
+# one others can read never takes its place
+dir=$(two_page_record page-mode-kept)
+chmod 600 "$dir/pages/01-一枚目.md"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+before=$(files_but_lock "$dir/pages")
+in_dw mode_cannot_be_set_for '*.md.part.*' record_page 1 "新しい題" "$scratch/panel-source.md" "" quiet
+if [ "$code" = 1 ] && grep -q 'page 1 could not be given its permissions' <<< "$out" && [ "$(files_but_lock "$dir/pages")" = "$before" ] \
+  && [ "$(/usr/bin/stat -f %Lp "$dir/pages/01-一枚目.md")" = 600 ] && grep -q '本文 1' "$dir/pages/01-一枚目.md"; then
+  pass "a save that cannot give the page the private page's permissions stops: the page stays as it was"
+else
+  fail "page whose permissions cannot be carried (exit $code: $out): $(ls -lA "$dir/pages" | tr '\n' ' ')"
+fi
+# An earlier file of the page's number that is a link to a file (under another title: a link at the
+# page's own name is refused before): the new page takes the bits of the file the link points to, not
+# the link's own (a link's are 755 whatever it points to), so a page kept private behind a link stays
+# private. The link goes with the page it was; the file it pointed to is not dw's and stays
+dir=$(two_page_record linked-page-mode)
+printf '# 旧い題\n\n本文 1\n' > "$scratch/linked-page-target.md"
+chmod 600 "$scratch/linked-page-target.md"
+rm -f "$dir/pages/01-一枚目.md"
+ln -s "$scratch/linked-page-target.md" "$dir/pages/01-旧い題.md"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+umask_before=$(umask)
+umask 022
+in_dw record_page 1 "一枚目" "$scratch/panel-source.md" "" quiet
+umask "$umask_before"
+if [ "$code" = 0 ] && [ -f "$dir/pages/01-一枚目.md" ] && [ ! -L "$dir/pages/01-一枚目.md" ] \
+  && [ "$(/usr/bin/stat -f %Lp "$dir/pages/01-一枚目.md")" = 600 ] && [ ! -e "$dir/pages/01-旧い題.md" ] && [ ! -L "$dir/pages/01-旧い題.md" ] \
+  && [ "$(cat "$scratch/linked-page-target.md")" = "$(printf '# 旧い題\n\n本文 1')" ]; then
+  pass "a page that takes the place of a link to a private file is private too: its bits are the file's, not the link's"
+else
+  fail "page replacing a link (exit $code: $out): $(ls -l "$dir/pages" | tr '\n' ' ')"
+fi
+# Bits hold no access control list. A page whose earlier file others read by its bits (644) while a
+# list kept one account out would be readable by that account once replaced: the new file is its
+# owner's alone instead, without a list, and dw says what was left behind
+dir=$(two_page_record page-acl)
+chmod 644 "$dir/pages/01-一枚目.md"
+chmod +a "nobody deny read" "$dir/pages/01-一枚目.md"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+in_dw record_page 1 "一枚目" "$scratch/panel-source.md" "" quiet
+if [ "$code" = 0 ] && [ "$(/usr/bin/stat -f %Lp "$dir/pages/01-一枚目.md")" = 600 ] \
+  && [ -z "$(/bin/ls -le "$dir/pages/01-一枚目.md" | tail -n +2)" ] && grep -q "page 1: .* the new file is its owner's alone" <<< "$out"; then
+  pass "a page whose earlier file kept an account out by an access control list is its owner's alone once shown again, and dw says so"
+else
+  fail "page whose earlier file had a list (exit $code: $out): $(/bin/ls -le "$dir/pages" | tr '\n' ' ')"
+fi
+# Nor do bits name a group: a page its own group read (640) would be readable by the folder's group
+# once replaced, which is another one
+dir=$(two_page_record page-group)
+folder_group=$(/usr/bin/stat -f %g "$dir/pages")
+other_group=""
+for group in $(id -G); do
+  if [ "$group" != "$folder_group" ]; then other_group="$group"; break; fi
+done
+chmod 640 "$dir/pages/01-一枚目.md"
+chgrp "$other_group" "$dir/pages/01-一枚目.md"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+in_dw record_page 1 "一枚目" "$scratch/panel-source.md" "" quiet
+if [ "$code" = 0 ] && [ "$(/usr/bin/stat -f '%Lp %g' "$dir/pages/01-一枚目.md")" = "600 $folder_group" ] \
+  && grep -q "page 1: .* the new file is its owner's alone" <<< "$out"; then
+  pass "a page whose earlier file belonged to another group is its owner's alone once shown again: its bits named that group"
+else
+  fail "page whose earlier file had another group, $other_group not $folder_group (exit $code: $out): $(/usr/bin/stat -f '%Lp %g' "$dir/pages/01-一枚目.md" 2>&1)"
+fi
+# A list the folder hands down to every file in it is the new file's too: the bits mean the same as
+# before, and are kept. A page whose list was taken off there to keep it private stays private,
+# without a list, and nothing is said: nothing of it was left behind
+dir=$(two_page_record page-acl-handed-down)
+chmod +a "nobody deny read,file_inherit" "$dir/pages"
+rm -f "$dir/pages/01-一枚目.md" "$dir/pages/02-二枚目.md"
+printf '# 一枚目\n\n本文 1\n' > "$dir/pages/01-一枚目.md"
+printf '# 二枚目\n\n本文 2\n' > "$dir/pages/02-二枚目.md"
+chmod 644 "$dir/pages/01-一枚目.md"
+chmod 600 "$dir/pages/02-二枚目.md"
+chmod -N "$dir/pages/02-二枚目.md"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+in_dw record_page 1 "一枚目" "$scratch/panel-source.md" "" quiet
+shared_page="$code/$(/usr/bin/stat -f %Lp "$dir/pages/01-一枚目.md" 2>&1)/$(/bin/ls -le "$dir/pages/01-一枚目.md" | tail -n +2)/$out"
+in_dw record_page 2 "二枚目" "$scratch/panel-source.md" "" quiet
+if [ "$shared_page" = "0/644/ 0: user:nobody inherited deny read/" ] && [ "$code" = 0 ] && [ -z "$out" ] \
+  && [ "$(/usr/bin/stat -f %Lp "$dir/pages/02-二枚目.md")" = 600 ] && [ -z "$(/bin/ls -le "$dir/pages/02-二枚目.md" | tail -n +2)" ]; then
+  pass "a list handed down by the folder is the new page's too, so its bits are kept; a page made private there stays private, quietly"
+else
+  fail "pages in a folder that hands a list down (shared: $shared_page; private: exit $code: $out): $(/bin/ls -le "$dir/pages" | tr '\n' ' ')"
+fi
+# When the bits of the page it replaces cannot be read (stat fails), the save stops too: the usual
+# bits are for a new page only, and this one may be private
+dir=$(two_page_record page-mode-unread)
+chmod 600 "$dir/pages/01-一枚目.md"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+before=$(files_but_lock "$dir/pages")
+in_dw mode_cannot_be_read record_page 1 "新しい題" "$scratch/panel-source.md" "" quiet
+if [ "$code" = 1 ] && grep -q 'page 1: the permissions of its earlier file .* could not be read' <<< "$out" \
+  && [ "$(files_but_lock "$dir/pages")" = "$before" ] && [ "$(/usr/bin/stat -f %Lp "$dir/pages/01-一枚目.md")" = 600 ] \
+  && grep -q '本文 1' "$dir/pages/01-一枚目.md"; then
+  pass "a save that cannot read the permissions of the page it replaces stops: the page stays as it was, private"
+else
+  fail "page whose permissions cannot be read (exit $code: $out): $(ls -lA "$dir/pages" | tr '\n' ' ')"
 fi
 # A handbook.md that is a second name of another file is replaced, never written through, and the new
 # file takes the permission bits it had: a handbook made private stays private
@@ -1727,6 +1869,16 @@ if [ "$capture_code" = 0 ] && [ -n "$captured" ] && [ "$captured" = "$committed"
   pass "capture rebuilds every fixture page, each with the data the committed baseline carries"
 else
   fail "capture (exit $capture_code): $(head -c 400 "$scratch/capture.out")"
+fi
+# dw makes its state folders as it is loaded: a capture gives it scratch ones, and leaves the state
+# and config folders of whoever runs it alone (here two that do not exist yet)
+DW_HOME="$scratch/capture-state" DW_CONFIG="$scratch/capture-config" DW_GOLDEN_DIR="$scratch/golden" \
+  scripts/hud-golden capture > "$scratch/capture.out" 2>&1
+capture_code=$?
+if [ "$capture_code" = 0 ] && [ ! -e "$scratch/capture-state" ] && [ ! -e "$scratch/capture-config" ]; then
+  pass "capture makes no folder in the state or config folder of whoever runs it"
+else
+  fail "capture's own state folders (exit $capture_code): $(ls -A "$scratch/capture-state" "$scratch/capture-config" 2>&1 | tr '\n' ' ')"
 fi
 cp -R "$scratch/golden/baseline" "$scratch/baseline-before"
 printf '\n<!-- hud-only -->\n閉じ忘れ\n' >> "$(find "$scratch/golden/record/pages" -name '01-*.md' | head -1)"
