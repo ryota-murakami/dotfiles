@@ -106,3 +106,73 @@ test('a reference spelled URL(…) follows the new name too, and an empty id lea
     '<svg><linearGradient id="p6-s1-paint0"></linearGradient><g id=""></g><rect fill="url(#p6-s1-paint0)"></rect><a href="#"><text>上へ</text></a></svg>',
   )
 })
+
+test('a drawing that takes its gradient from another drawing on the page still finds it', () => {
+  // Arrange: one drawing holds the gradient for the page, a second one paints with it
+  const content =
+    '<svg width="0" height="0"><linearGradient id="brand"></linearGradient></svg>' +
+    '<svg><rect fill="url(#brand)"></rect></svg>'
+
+  // Act
+  const named = ownDrawingIds(page(2), content)
+
+  // Assert
+  expect(named).toBe(
+    '<svg width="0" height="0"><linearGradient id="p2-s1-brand"></linearGradient></svg>' +
+      '<svg><rect fill="url(#p2-s1-brand)"></rect></svg>',
+  )
+})
+
+test('a drawing without the id takes the first drawing’s part when two hold it, as it did on the page alone', () => {
+  // Arrange
+  const content =
+    '<svg><pattern id="dots"></pattern></svg>' +
+    '<svg><pattern id="dots"></pattern><rect fill="url(#dots)"></rect></svg>' +
+    '<svg><rect fill="url(#dots)"></rect></svg>'
+
+  // Act
+  const named = ownDrawingIds(page(9), content)
+
+  // Assert
+  expect(named).toBe(
+    '<svg><pattern id="p9-s1-dots"></pattern></svg>' +
+      '<svg><pattern id="p9-s2-dots"></pattern><rect fill="url(#p9-s2-dots)"></rect></svg>' +
+      '<svg><rect fill="url(#p9-s1-dots)"></rect></svg>',
+  )
+})
+
+test('the text around a drawing still reaches the drawing’s parts: a link, an ARIA list, a style that clips by one', () => {
+  // Arrange
+  const content =
+    '<p><a href="#second-step">二つ目の手順へ</a></p>' +
+    '<figure aria-labelledby="flow-title"><svg><title id="flow-title">流れ</title><clipPath id="round"></clipPath><g id="second-step"></g></svg></figure>' +
+    '<div style="clip-path: url(#round)">角を丸めた枠</div>'
+
+  // Act
+  const named = ownDrawingIds(page(7), content)
+
+  // Assert
+  expect(named).toBe(
+    '<p><a href="#p7-s1-second-step">二つ目の手順へ</a></p>' +
+      '<figure aria-labelledby="p7-s1-flow-title"><svg><title id="p7-s1-flow-title">流れ</title><clipPath id="p7-s1-round"></clipPath><g id="p7-s1-second-step"></g></svg></figure>' +
+      '<div style="clip-path: url(#p7-s1-round)">角を丸めた枠</div>',
+  )
+})
+
+test('an id the text has before a drawing does stays the text’s: only that drawing’s own references follow its part', () => {
+  // Arrange
+  const content =
+    '<h2 id="overview">概要</h2><p><a href="#overview">概要へ</a></p>' +
+    '<svg><g id="overview"></g><a href="#overview"><text>図の概要</text></a></svg>' +
+    '<svg><a href="#overview"><text>概要へ戻る</text></a></svg>'
+
+  // Act
+  const named = ownDrawingIds(page(8), content)
+
+  // Assert
+  expect(named).toBe(
+    '<h2 id="overview">概要</h2><p><a href="#overview">概要へ</a></p>' +
+      '<svg><g id="p8-s1-overview"></g><a href="#p8-s1-overview"><text>図の概要</text></a></svg>' +
+      '<svg><a href="#overview"><text>概要へ戻る</text></a></svg>',
+  )
+})
