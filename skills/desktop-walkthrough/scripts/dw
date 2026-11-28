@@ -647,7 +647,8 @@ record_page() {
     [ "${#number}" -le 9 ] && [ "$((10#$number))" = "$n" ] || continue
     # The permission bits the page had, for the file that takes its place: the tightest of them when
     # the number had more than one file
-    if ! earlier=$(/usr/bin/stat -f %Lp "$old" 2>/dev/null); then
+    # Of the file itself: for a link to a page (-L), the bits of the file it points to, not the link's own
+    if ! earlier=$(/usr/bin/stat -L -f %Lp "$old" 2>/dev/null); then
       # Bits that cannot be read are no reason to give the usual ones: the page may be private
       record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
       rm -f "$part" "$sections.part.$$"
