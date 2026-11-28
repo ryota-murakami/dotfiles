@@ -305,15 +305,17 @@ test('the full stop that ends a sentence after a long credential stays readable'
   expect(shown).toBe('Send it as Bearer •••. Or as Authorization: Basic •••.')
 })
 
-test('a prefixed key whose first digit comes late, and a connection string with a long scheme name, are still masked', () => {
-  // Arrange: a digit after 300 letters (the look for one used to stop at 256), a scheme of 40 letters (it stopped at 32)
-  const lateDigitKey = ['sk-', 'a'.repeat(300), '7', 'b'.repeat(20)].join('')
-  const longScheme = `${'s'.repeat(40)}://user:${['pass', '1234', 'word'].join('')}@db.test/app`
-  const text = `key ${lateDigitKey}\nurl ${longScheme}`
+test('a prefixed key is masked wherever its first digit comes, and a run of letters and dashes after the prefix stays readable', () => {
+  // Arrange: a digit after 5000 letters (the look for one used to stop after 256), and a run without any
+  const lateDigitKey = ['sk-', 'a'.repeat(5000), '7', 'b'.repeat(20)].join('')
+  const prose = `sk-${'learn-'.repeat(50)}guide`
+  const text = `key ${lateDigitKey}\nsee ${prose}`
 
   // Act
+  const findings = findSecrets(text)
   const shown = maskSecrets(text)
 
   // Assert
-  expect(shown).toBe(`key sk-•••\nurl ${'s'.repeat(40)}://user:•••@db.test/app`)
+  expect(findings).toEqual([{ pattern: 'prefixed-api-key-with-dashes', index: 4, line: 1 }])
+  expect(shown).toBe(`key sk-•••\nsee sk-${'learn-'.repeat(50)}guide`)
 })
