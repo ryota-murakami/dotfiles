@@ -1141,18 +1141,19 @@ fi
 rm -f "$DW_HOME/record_dir"
 
 # --page is read as a decimal number once: 010 is page 10 (printf would read it as octal 8 and write
-# page 8's files), and 08 is page 8
+# page 8's files), and 08 is page 8. The reader is on page 12, so each rewrite ends at once
 printf '# 八枚目\n' > "$DW_HOME/explain/pages/008.md"
 printf '# 十枚目\n' > "$DW_HOME/explain/pages/010.md"
-jq -n '{current: 8, pages: [{n: 8, title: "八枚目", step: "", file: "pages/008.html"}, {n: 10, title: "十枚目", step: "", file: "pages/010.html"}]}' > "$DW_HOME/explain/index.json"
+printf '# 十二枚目\n' > "$DW_HOME/explain/pages/012.md"
+jq -n '{current: 12, pages: [{n: 8, title: "八枚目", step: "", file: "pages/008.html"}, {n: 10, title: "十枚目", step: "", file: "pages/010.html"}, {n: 12, title: "十二枚目", step: "", file: "pages/012.html"}]}' > "$DW_HOME/explain/index.json"
 printf '# 直した十枚目\n' > "$scratch/page-ten.md"
 printf '# 直した八枚目\n' > "$scratch/page-eight.md"
 in_dw cmd_explain "$scratch/page-ten.md" --page 010
 ten="$code/$(cat "$DW_HOME/explain/pages/008.md")/$(cat "$DW_HOME/explain/pages/010.md")"
 in_dw cmd_explain "$scratch/page-eight.md" --page 08
-if [ "$ten" = "0/# 八枚目/# 直した十枚目" ] && [ "$(cat "$DW_HOME/explain/pages/008.md")" = '# 直した八枚目' ] \
-  && [ "$(jq -c '[.pages[] | [.n, .title, .file]]' "$DW_HOME/explain/index.json")" = '[[8,"直した八枚目","pages/008.html"],[10,"直した十枚目","pages/010.html"]]' ] \
-  && [ ! -e "$DW_HOME/explain/pages/000.md" ]; then
+if [ "$ten" = "0/# 八枚目/# 直した十枚目" ] && [ "$code" = 0 ] && [ "$(cat "$DW_HOME/explain/pages/008.md")" = '# 直した八枚目' ] \
+  && [ "$(jq -c '[.pages[] | [.n, .title, .file]]' "$DW_HOME/explain/index.json")" = '[[8,"直した八枚目","pages/008.html"],[10,"直した十枚目","pages/010.html"],[12,"十二枚目","pages/012.html"]]' ] \
+  && [ "$(cat "$DW_HOME/explain/pages/012.md")" = '# 十二枚目' ] && [ ! -e "$DW_HOME/explain/pages/000.md" ]; then
   pass "dw explain --page 010 rewrites page 10 and --page 08 page 8: no other page's files are written"
 else
   fail "--page with leading zeros ($ten; then exit $code: $out): $(ls "$DW_HOME/explain/pages" | tr '\n' ' ') / $(jq -c '[.pages[] | [.n, .title, .file]]' "$DW_HOME/explain/index.json" 2>&1)"
@@ -1171,7 +1172,7 @@ if [[ "$not_digits" == 1/*"--page needs a page number"* ]] && [[ "$zero" == 1/*"
 else
   fail "--page that is no page number ($not_digits / $zero / $code: $out)"
 fi
-rm -f "$DW_HOME/explain/pages/008.md" "$DW_HOME/explain/pages/010.md" "$DW_HOME/explain/pages/008.html" "$DW_HOME/explain/pages/010.html"
+rm -f "$DW_HOME/explain/pages/008.md" "$DW_HOME/explain/pages/010.md" "$DW_HOME/explain/pages/012.md" "$DW_HOME/explain/pages/008.html" "$DW_HOME/explain/pages/010.html"
 printf '%s\n' "$panel" > "$DW_HOME/explain/index.json"
 
 # dw explain --rebuild holds the explainer's lock: a page added meanwhile is never dropped
