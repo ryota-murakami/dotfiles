@@ -547,6 +547,15 @@ if [ "$code" = 0 ] && [ "$(/usr/bin/stat -f '%i' "$RECORDS/tagged/handout.html")
 else
   fail "Finder tags on re-export (exit $code): $(xattr -l "$RECORDS/tagged/handout.html" 2>&1 | head -3 | tr '\n' ' ') / $out"
 fi
+# A tag attribute that is there and empty is carried as it is, empty, without a warning
+xattr -w com.apple.metadata:_kMDItemUserTags '' "$RECORDS/tagged/handout.html"
+export_record tagged
+if [ "$code" = 0 ] && empty_tags=$(xattr -p com.apple.metadata:_kMDItemUserTags "$RECORDS/tagged/handout.html" 2>&1) \
+  && [ -z "$empty_tags" ] && ! grep -q 'Finder tags' <<< "$out"; then
+  pass "an empty tag attribute of the replaced Handout is carried empty"
+else
+  fail "empty Finder tag attribute (exit $code): $(xattr -l "$RECORDS/tagged/handout.html" 2>&1 | head -3 | tr '\n' ' ') / $out"
+fi
 # Tags that cannot be carried (an attribute past the limit) stop nothing: the Handout is replaced, and
 # the export says its tags are missing
 xattr -w com.apple.metadata:_kMDItemUserTags "$(head -c 70000 /dev/zero | tr '\0' 'a')" "$RECORDS/tagged/handout.html"

@@ -840,8 +840,13 @@ func carryFinderTags(from source: Int32, to descriptor: Int32) -> String? {
             return "\(name) is larger than \(finderTagLimitBytes) bytes"
         }
         var value = [UInt8](repeating: 0, count: size)
-        let read = fgetxattr(source, name, &value, size, 0, 0)
+        // An empty attribute is carried empty, without a second read: asked with no room, the system
+        // answers with the length of a value written meanwhile and fills nothing
+        let read = size == 0 ? 0 : fgetxattr(source, name, &value, size, 0, 0)
         guard read >= 0 else { return "\(name) could not be read (\(errnoText()))" }
+        // Never more than was read into the buffer: a length past it would have the bytes after the
+        // buffer written as the attribute
+        guard read <= value.count else { return "\(name) changed while it was read" }
         guard fsetxattr(descriptor, name, value, read, 0, 0) == 0 else {
             return "\(name) could not be set (\(errnoText()))"
         }
