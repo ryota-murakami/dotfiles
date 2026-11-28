@@ -89,7 +89,7 @@ The CLI (`coderabbit`, docs: https://docs.coderabbit.ai/cli) reviews local git c
 
 | Command | Purpose |
 |---------|---------|
-| `coderabbit review --agent --committed --base-commit <sha>` | Review commits since `<sha>`; JSON Lines on stdout (what `cli-review.sh` runs) |
+| `coderabbit review --agent --committed --base-commit <sha> --fresh` | Review commits since `<sha>`; JSON Lines on stdout (what `cli-review.sh` runs). `--fresh` has every pass read the files again: without it a later pass on the same checkout may reuse the earlier result (`"reused": true` in its `complete` event) and report 0 findings for commits it never read |
 | `coderabbit review findings` | Print the findings of the previous local review again |
 | `coderabbit auth status` / `coderabbit auth login` | Check sign-in / sign in (browser; the user runs it) |
 | `coderabbit doctor` | Check the install, sign-in and connectivity |
