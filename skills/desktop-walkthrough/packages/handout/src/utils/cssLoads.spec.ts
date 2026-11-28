@@ -90,3 +90,26 @@ test('a parenthesis inside a comment does not end an image-set: its picture is s
   // Assert
   expect(loads).toEqual(['https://example.test/p.png'])
 })
+
+test('the format an image-set names for a picture is no file: only the picture loads', () => {
+  // Arrange
+  const css =
+    'a { background: image-set("photo.avif" type("image/avif") 1x, url(photo.png) type("image/png") 2x) }'
+
+  // Act
+  const loads = cssLoads(css)
+
+  // Assert
+  expect(loads).toEqual(['photo.png', 'photo.avif'])
+})
+
+test('a string inside another function of an image-set still loads: only a type() names a format', () => {
+  // Arrange
+  const css = 'a { background: image-set(cross-fade("first.png", "second.png") 1x) }'
+
+  // Act
+  const loads = cssLoads(css)
+
+  // Assert
+  expect(loads).toEqual(['first.png', 'second.png'])
+})

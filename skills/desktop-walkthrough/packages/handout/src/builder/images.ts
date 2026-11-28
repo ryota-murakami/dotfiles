@@ -1,8 +1,10 @@
 import { findSecrets, maskSecrets } from '../../../../hooks/secrets'
 import {
+  CSS_ATTRIBUTES,
   IMAGE_LIMIT_BYTES,
   IMAGE_TOTAL_LIMIT_BYTES,
   NESTED_PICTURE_DEPTH,
+  SVG_PART_BY_HREF_ELEMENTS,
   XLINK_NAMESPACE,
 } from '../constants'
 import type { Diagnostic, HandoutPage } from '../contract'
@@ -21,6 +23,7 @@ import { jpegSegments } from '../utils/jpegSegments'
 import { pngChunks } from '../utils/pngChunks'
 import { pngCompressedTexts } from '../utils/pngCompressedTexts'
 import { riffChunks } from '../utils/riffChunks'
+import { srcsetUrls } from '../utils/srcsetUrls'
 import { resolvePath } from '../utils/resolvePath'
 import type { ImageMime } from '../utils/sniffImage'
 import { sniffImage } from '../utils/sniffImage'
@@ -408,15 +411,20 @@ async function inspectImage(
     }
     const [finding] = findSecrets(`${text}\n${collectReadableText(parsed)}`)
     if (finding) return secretIn(finding.pattern, 'remove the value from the file')
-    // A picture the drawing links (`<image href="shot.png">`) does not load where the drawing is
-    // shown as an image: the Handout would show it without that picture
-    const linked = linkedPicture(parsed)
+    // A file the drawing links (`<image href="shot.png">`, a gradient that takes its colours from
+    // another file) does not load where the drawing is shown as an image: the Handout would show it
+    // without that picture or that part
+    const linked = linkedFile(parsed)
     if (linked !== null) {
+      const link = excerpt(maskSecrets(linked.link))
       return {
         ok: false,
         failure: {
           code: 'HANDOUT_IMAGE',
-          reason: `draws a picture it links to (${excerpt(maskSecrets(linked))}), which it cannot show inside the Handout: embed that picture in the SVG`,
+          reason:
+            linked.role === 'picture'
+              ? `draws a picture it links to (${link}), which it cannot show inside the Handout: embed that picture in the SVG`
+              : `takes a part from a file it links to (${link}), which it cannot load inside the Handout: put that part in the SVG itself`,
         },
       }
     }
@@ -596,7 +604,9 @@ function isFileLink(target: string): boolean {
 /**
  * What the styles of one element of an SVG load, read as CSS reads them ({@link cssLoads}): each
  * attribute's value, and a `<style>`'s text. Every attribute is read as CSS: a presentation attribute
- * (`fill`, `filter`) loads like a style, and one that holds no CSS loads nothing.
+ * (`fill`, `filter`) loads like a style, and one that holds no CSS loads nothing. Called by
+ * {@link carriedData}: data is checked wherever it is written, one target too many rather than one
+ * too few.
  *
  * @param element - An element of the SVG's document.
  * @returns The targets its styles load, references within the drawing (`#id`) left out.
@@ -609,6 +619,35 @@ function styleLoads(element: Element): string[] {
     ...Array.from(element.attributes, (attribute) => attribute.value),
     element.localName === 'style' ? (element.textContent ?? '') : '',
   ].flatMap(cssLoads)
+}
+
+/**
+ * The files the styles of one element of an SVG load, read where CSS is: a `style` or presentation
+ * attribute ({@link CSS_ATTRIBUTES}), the values an animation gives such an attribute, and a
+ * `<style>`'s text. Text that only mentions a `url(…)` (an `aria-label`, a `title`) names no file the
+ * drawing needs, so it stops nothing. Called by {@link linkedFile}.
+ *
+ * @param element - An element of the SVG's document.
+ * @returns The files its styles load; data and references within the drawing (`#id`) left out.
+ *
+ * @example
+ * styleFiles(elementOf('<rect fill="url(texture.svg#dots)"/>'))                 // ['texture.svg#dots']
+ * styleFiles(elementOf('<rect aria-label="the fill is url(texture.svg#dots)"/>')) // []
+ */
+function styleFiles(element: Element): string[] {
+  const isAnimation = ANIMATION_ELEMENTS.has(element.localName)
+  return [
+    ...Array.from(element.attributes)
+      .filter(
+        (attribute) =>
+          CSS_ATTRIBUTES.has(attribute.name) ||
+          (isAnimation && ANIMATION_VALUE_ATTRIBUTES.has(attribute.name)),
+      )
+      .map((attribute) => attribute.value),
+    element.localName === 'style' ? (element.textContent ?? '') : '',
+  ]
+    .flatMap(cssLoads)
+    .filter(isFileLink)
 }
 
 /**
@@ -633,34 +672,71 @@ function attributeData(attribute: Attr): string[] {
   return isDataUri(link) ? [link] : []
 }
 
+/** Elements whose `href` names the picture or the shape they draw. */
+const DRAWN_BY_HREF_ELEMENTS: ReadonlySet<string> = new Set(['image', 'feImage', 'use'])
+
+/** HTML elements of a label (foreignObject) that name a picture in `src` and in the candidates of `srcset`. */
+const PICTURE_BY_SOURCE_ELEMENTS: ReadonlySet<string> = new Set(['img', 'source'])
+
+/** Animation elements whose values are those of the attribute they animate, CSS when that one is. */
+const ANIMATION_ELEMENTS: ReadonlySet<string> = new Set(['set', 'animate'])
+
+/** The attributes of an animation element that hold the values it gives. */
+const ANIMATION_VALUE_ATTRIBUTES: ReadonlySet<string> = new Set(['to', 'from', 'by', 'values'])
+
+/** A file an SVG links instead of carrying, and what the drawing needs it for. */
+interface LinkedFile {
+  /** The link as a browser's URL reader takes it. */
+  link: string
+  /** A picture or a shape it draws, or a part another element takes from (a gradient's colours). */
+  role: 'picture' | 'part'
+}
+
 /**
- * The first picture an SVG loads instead of carrying: an `<image>`, `<feImage>` or `<use>` whose `href` or
- * `xlink:href` is neither data nor a reference within the drawing (`#id`), an HTML `<img>` of a label
- * (foreignObject) whose `src` is not data, or a file a style loads ({@link styleLoads}: a `url(…)`,
- * an `image-set(…)`, an `@import`).
+ * The first file an SVG loads instead of carrying: the `href` or `xlink:href` of an element that
+ * draws it (`<image>`, `<feImage>`, `<use>`) or takes a part from it ({@link SVG_PART_BY_HREF_ELEMENTS}),
+ * when it is neither data nor a reference within the drawing (`#id`); the `src` or a `srcset`
+ * candidate of a label's HTML picture (foreignObject); or a file a style loads ({@link styleFiles}:
+ * a `url(…)`, an `image-set(…)`, an `@import`). An `href` on any other element (a link a reader
+ * follows, a `<g>`) is one nothing draws from.
  *
  * @param parsed - The SVG's document.
- * @returns The link as a browser's URL reader takes it, or null when the drawing loads no file.
+ * @returns The link and what it is for, or null when the drawing loads no file.
  *
  * @example
- * linkedPicture(parse('<svg …><image href="shot.png"/></svg>'))              // 'shot.png'
- * linkedPicture(parse('<svg …><rect style="fill: url(texture.png)"/></svg>')) // 'texture.png'
+ * linkedFile(parse('<svg …><image href="shot.png"/></svg>'))                       // { link: 'shot.png', role: 'picture' }
+ * linkedFile(parse('<svg …><linearGradient href="theme.svg#warm"/></svg>'))       // { link: 'theme.svg#warm', role: 'part' }
+ * linkedFile(parse('<svg …><rect style="fill: url(texture.png)"/></svg>'))        // { link: 'texture.png', role: 'picture' }
  */
-function linkedPicture(parsed: Document): string | null {
+function linkedFile(parsed: Document): LinkedFile | null {
   for (const element of Array.from(parsed.querySelectorAll('*'))) {
     const name = element.localName
-    // An <image>, a filter's <feImage> or a <use> of another file names what it draws in href (SVG 2's
-    // first, then XLink's under whatever prefix); a label's HTML <img> in src
-    const linked =
-      name === 'image' || name === 'feImage' || name === 'use'
-        ? asUrl(element.getAttribute('href') ?? element.getAttributeNS(XLINK_NAMESPACE, 'href') ?? '')
-        : name === 'img'
-          ? asUrl(element.getAttribute('src') ?? '')
-          : ''
-    if (isFileLink(linked)) return linked
-    // A style (an attribute or a <style>) that loads a file, however CSS spells it (`u\72l(…)`)
-    const linkedByStyle = styleLoads(element).find(isFileLink)
-    if (linkedByStyle !== undefined) return linkedByStyle
+    // An href names what the element draws (an <image>, a filter's <feImage>, a <use>) or takes a
+    // part from (a gradient or a pattern that inherits another's, a text's path): SVG 2's first, then
+    // XLink's under whatever prefix
+    const hrefRole: LinkedFile['role'] | null = DRAWN_BY_HREF_ELEMENTS.has(name)
+      ? 'picture'
+      : SVG_PART_BY_HREF_ELEMENTS.has(name)
+        ? 'part'
+        : null
+    if (hrefRole !== null) {
+      const linkedByHref = asUrl(
+        element.getAttribute('href') ?? element.getAttributeNS(XLINK_NAMESPACE, 'href') ?? '',
+      )
+      if (isFileLink(linkedByHref)) return { link: linkedByHref, role: hrefRole }
+    }
+    // A label's HTML picture names its file in src, and in each candidate of srcset
+    if (PICTURE_BY_SOURCE_ELEMENTS.has(name)) {
+      const linkedBySource = [
+        asUrl(element.getAttribute('src') ?? ''),
+        ...srcsetUrls(element.getAttribute('srcset') ?? '').map(asUrl),
+      ].find(isFileLink)
+      if (linkedBySource !== undefined) return { link: linkedBySource, role: 'picture' }
+    }
+    // A style (a style or presentation attribute, or a <style>) that loads a file, however CSS
+    // spells it (`u\72l(…)`)
+    const [linkedByStyle] = styleFiles(element)
+    if (linkedByStyle !== undefined) return { link: linkedByStyle, role: 'picture' }
   }
   return null
 }
