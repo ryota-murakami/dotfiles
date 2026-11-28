@@ -27,7 +27,7 @@
 //            beside it, check the swapped-out file by descriptor, swap back if it is no Handout
 //            ──▶ HANDOUT_OUT_EXISTS. The new file stays 0600
 //            until it takes the replaced one's permissions, group and ACL (else the earlier Handout goes
-//            back); dw's process is looked at before each rename; another program's save is never
+//            back), then its Finder tags; dw's process is looked at before each rename; another program's save is never
 //            deleted. A volume without exclusive renames publishes a new file only
 import AppKit
 import CryptoKit
@@ -390,7 +390,8 @@ func isUntouched(_ path: String, written: stat, data: Data) -> Bool {
 /// it is judged by descriptor and, when it does not start as a Handout (one that appeared meanwhile),
 /// swapped back. A replaced Handout's group, ACL and permissions are read from that file itself and
 /// set on the new one by descriptor (`carryPermissions`): who could not read it cannot read the new
-/// one, and when they cannot be carried the earlier Handout goes back. The file is written a chunk at
+/// one, and when they cannot be carried the earlier Handout goes back. Its Finder tags go to the new
+/// file too (`carryFinderTags`); tags that cannot be carried are a warning. The file is written a chunk at
 /// a time, and before each and after the last `mayContinue` (given the bytes written so far) says
 /// whether to go on; before the exclusive create and again right before the swap, `mayPublish` says
 /// whether dw still waits and the run's time is not up, and starts that rename's grace; `commitEnded`
@@ -570,6 +571,11 @@ func publish(_ data: Data, to target: String, staging: Staging, writePauseMs: In
     if theirs >= 0, fstat(theirs, &replaced) == 0, startsAsHandout(theirs) {
         defer { close(theirs) }
         if carryPermissions(from: theirs, to: descriptor) {
+            // The earlier Handout's Finder tags go with its permissions. One that cannot be carried
+            // stops nothing: the Handout is published and the export says its tags are missing
+            let tagWarnings = carryFinderTags(from: theirs, to: descriptor).map {
+                ["the Finder tags of the earlier Handout could not be carried over (\($0)): tag \(target) again"]
+            } ?? []
             // A save another program made into the earlier Handout meanwhile stays where it is: the file
             // swapped out must be the one looked at before anything was written (`present`), unchanged
             // since, and unchanged while its permissions were read
@@ -578,7 +584,7 @@ func publish(_ data: Data, to target: String, staging: Staging, writePauseMs: In
             // (`takenOver`): another program may have saved over it during these looks
             guard hadTarget else {
                 return takenOver(earlierKeptAt: staged)
-                    ?? .published(warnings: ["a Handout appeared at \(target) while this one was written: it is kept at \(staged)"])
+                    ?? .published(warnings: ["a Handout appeared at \(target) while this one was written: it is kept at \(staged)"] + tagWarnings)
             }
             var now = stat()
             // The same file with the same size and modification time from the first look to the look
@@ -590,7 +596,7 @@ func publish(_ data: Data, to target: String, staging: Staging, writePauseMs: In
             // change it after that read (its change time would move: no rename follows the swap)
             guard firstDigest != nil else {
                 return takenOver(earlierKeptAt: staged)
-                    ?? .published(warnings: ["the earlier Handout could not be checked for a save made while it was replaced: it is kept at \(staged)"])
+                    ?? .published(warnings: ["the earlier Handout could not be checked for a save made while it was replaced: it is kept at \(staged)"] + tagWarnings)
             }
             let displacedDigest = stampsKept ? contentDigest(theirs) : nil
             let unchanged = displacedDigest != nil && displacedDigest == firstDigest
@@ -599,7 +605,7 @@ func publish(_ data: Data, to target: String, staging: Staging, writePauseMs: In
             // followed the file into the folder) stays too
             if !unchanged || !isAtPath(staged, replaced) {
                 return takenOver(earlierKeptAt: staged)
-                    ?? .published(warnings: ["the earlier Handout was saved while it was replaced: that save is kept at \(staged)"])
+                    ?? .published(warnings: ["the earlier Handout was saved while it was replaced: that save is kept at \(staged)"] + tagWarnings)
             }
             // Asked before the earlier Handout goes: when another program put its file at the target
             // while the looks above read the earlier one, both stay
@@ -618,14 +624,14 @@ func publish(_ data: Data, to target: String, staging: Staging, writePauseMs: In
             guard fstat(theirs, &now) == 0, sameContentStamp(now, replaced), sameChangeTime(now, replaced),
                   isAtPath(staged, replaced) else {
                 return takenOver(earlierKeptAt: staged)
-                    ?? .published(warnings: ["the earlier Handout was saved while it was replaced: that save is kept at \(staged)"])
+                    ?? .published(warnings: ["the earlier Handout was saved while it was replaced: that save is kept at \(staged)"] + tagWarnings)
             }
             // The new Handout was touched since it was read (it may hold the same bytes again, which
             // `takenOver` then finds): the earlier one stays, and the warning says why
             guard isAtPath(target, written), stamped, fstat(descriptor, &newest) == 0,
                   sameContentStamp(newest, checked), sameChangeTime(newest, checked) else {
                 return takenOver(earlierKeptAt: staged)
-                    ?? .published(warnings: ["another program touched \(target) while the earlier Handout was replaced (it still holds the Handout that was checked): the earlier Handout is kept at \(staged)"])
+                    ?? .published(warnings: ["another program touched \(target) while the earlier Handout was replaced (it still holds the Handout that was checked): the earlier Handout is kept at \(staged)"] + tagWarnings)
             }
             // The earlier Handout goes, as the export was asked to replace it: a copy kept beside would
             // keep what a new export may have been made to remove (a page taken out). A write through a
@@ -633,7 +639,7 @@ func publish(_ data: Data, to target: String, staging: Staging, writePauseMs: In
             // file replaced by a rename
             unlink(staged)
             rmdir(staging.folder)
-            return takenOver() ?? .published(warnings: [])
+            return takenOver() ?? .published(warnings: tagWarnings)
         }
         // Who may read it could not be kept: the earlier Handout goes back, the new file goes. Only
         // over this run's own file: one another program put at the target meanwhile stays
@@ -806,6 +812,41 @@ func carryAcl(from source: Int32, to descriptor: Int32) -> Bool {
 func keepPrivate(_ descriptor: Int32) {
     fchmod(descriptor, 0o600)
     _ = clearInheritedAcl(descriptor)
+}
+
+/// The extended attributes Finder keeps a file's tags in: the tags themselves, and the label colour
+/// that goes with them (FinderInfo).
+let finderTagAttributes = ["com.apple.metadata:_kMDItemUserTags", "com.apple.FinderInfo"]
+
+/// The largest tag attribute carried over (64 KiB): a file's tags take a few hundred bytes.
+let finderTagLimitBytes = 64 << 10
+
+/// Give the file open at `descriptor` the Finder tags of the file open at `source`: a replaced Handout
+/// is a new file, and the tags its owner gave the earlier one live in extended attributes of that
+/// file, so without this they would be gone after every export. Called by `publish` for the Handout it
+/// replaces, right after its permissions are carried and before the new file's stamps are noted
+/// (setting an attribute moves its change time). Returns nil when every tag attribute the earlier
+/// Handout has was carried (or it has none, or the volume keeps none), else why one could not be: the
+/// Handout is published all the same, and the export says its tags are missing.
+func carryFinderTags(from source: Int32, to descriptor: Int32) -> String? {
+    for name in finderTagAttributes {
+        let size = fgetxattr(source, name, nil, 0, 0, 0)
+        if size < 0 {
+            // No such attribute: no tags to carry. A volume without extended attributes keeps none
+            if errno == ENOATTR || errno == ENOTSUP || errno == EOPNOTSUPP { continue }
+            return "\(name) could not be read (\(errnoText()))"
+        }
+        guard size <= finderTagLimitBytes else {
+            return "\(name) is larger than \(finderTagLimitBytes) bytes"
+        }
+        var value = [UInt8](repeating: 0, count: size)
+        let read = fgetxattr(source, name, &value, size, 0, 0)
+        guard read >= 0 else { return "\(name) could not be read (\(errnoText()))" }
+        guard fsetxattr(descriptor, name, value, read, 0, 0) == 0 else {
+            return "\(name) could not be set (\(errnoText()))"
+        }
+    }
+    return nil
 }
 
 /// Publish on a volume without exclusive renames (exFAT, some network shares): a new file only,
