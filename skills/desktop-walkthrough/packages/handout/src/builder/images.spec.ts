@@ -1243,3 +1243,151 @@ test('an SVG that links a style sheet before its root stops the export: the shee
     ],
   ])
 })
+
+test('an SVG label that names its picture only in srcset stops the export: the picture would be missing from the Handout', async () => {
+  // Arrange
+  const byImage =
+    '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="10" height="10"><img xmlns="http://www.w3.org/1999/xhtml" srcset="small.png 1x, large.png 2x"/></foreignObject></svg>'
+  const bySource =
+    '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="10" height="10"><picture xmlns="http://www.w3.org/1999/xhtml"><source srcset="wide.png 800w"/></picture></foreignObject></svg>'
+  const host = hostWithFiles({
+    '/r/pages/by-image.svg': toBase64(byImage),
+    '/r/pages/by-source.svg': toBase64(bySource),
+  })
+  const html = '<p><img src="by-image.svg"><img src="by-source.svg"></p>'
+
+  // Act
+  const result = await embedImages(
+    page('![一](by-image.svg)\n![二](by-source.svg)\n'),
+    html,
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+    'page 3:1: the image by-image.svg draws a picture it links to (small.png), which it cannot show inside the Handout: embed that picture in the SVG',
+    'page 3:2: the image by-source.svg draws a picture it links to (wide.png), which it cannot show inside the Handout: embed that picture in the SVG',
+  ])
+})
+
+test('an SVG whose gradient, pattern or text path takes a part from another file stops the export: that part would be missing', async () => {
+  // Arrange
+  const gradient =
+    '<svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="warm" href="theme.svg#warm"/><rect width="10" height="10" fill="url(#warm)"/></svg>'
+  const pattern =
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><pattern id="dots" xlink:href="tiles.svg#dots"/><rect width="10" height="10" fill="url(#dots)"/></svg>'
+  const path =
+    '<svg xmlns="http://www.w3.org/2000/svg"><text><textPath href="paths.svg#curve">図</textPath></text></svg>'
+  const host = hostWithFiles({
+    '/r/pages/gradient.svg': toBase64(gradient),
+    '/r/pages/pattern.svg': toBase64(pattern),
+    '/r/pages/path.svg': toBase64(path),
+  })
+  const html = '<p><img src="gradient.svg"><img src="pattern.svg"><img src="path.svg"></p>'
+
+  // Act
+  const result = await embedImages(
+    page('![一](gradient.svg)\n![二](pattern.svg)\n![三](path.svg)\n'),
+    html,
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+    'page 3:1: the image gradient.svg takes a part from a file it links to (theme.svg#warm), which it cannot load inside the Handout: put that part in the SVG itself',
+    'page 3:2: the image pattern.svg takes a part from a file it links to (tiles.svg#dots), which it cannot load inside the Handout: put that part in the SVG itself',
+    'page 3:3: the image path.svg takes a part from a file it links to (paths.svg#curve), which it cannot load inside the Handout: put that part in the SVG itself',
+  ])
+})
+
+test('an SVG whose text only mentions a url(…) is embedded: an aria-label or a title is no style that loads a file', async () => {
+  // Arrange
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" aria-label="the fill is url(texture.png)"><title>background: url(texture.png)</title><g href="https://license.test/by"><rect width="10" height="10" data-note="url(texture.png)"/></g></svg>'
+  const host = hostWithFiles({ '/r/pages/described.svg': toBase64(svg) })
+
+  // Act
+  const result = await embedImages(
+    page('![図](described.svg)\n'),
+    '<p><img src="described.svg"></p>',
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result).toEqual({
+    html: `<p><img src="data:image/svg+xml;base64,${toBase64(svg)}"></p>`,
+    diagnostics: [],
+  })
+})
+
+test('an SVG that names the format of a picture it carries in an image-set is embedded: type("image/png") is no file', async () => {
+  // Arrange
+  const png = bytesToBase64(pngWith([]))
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" style="background-image: image-set(url(data:image/png;base64,${png}) type('image/png') 1x)"/></svg>`
+  const host = hostWithFiles({ '/r/pages/typed.svg': toBase64(svg) })
+  const ledger = createImageLedger()
+
+  // Act
+  const result = await embedImages(
+    page('![図](typed.svg)\n'),
+    '<p><img src="typed.svg"></p>',
+    '/r',
+    host,
+    ledger,
+  )
+
+  // Assert
+  expect(result.diagnostics).toEqual([])
+  expect(ledger.rasterPictures).toBe(1)
+})
+
+test('an SVG whose animation gives a style a file to load stops the export like the style itself', async () => {
+  // Arrange
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"><set attributeName="fill" to="url(theme.svg#warm)"/></rect></svg>'
+  const host = hostWithFiles({ '/r/pages/animated.svg': toBase64(svg) })
+
+  // Act
+  const result = await embedImages(
+    page('![図](animated.svg)\n'),
+    '<p><img src="animated.svg"></p>',
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+    'page 3:1: the image animated.svg draws a picture it links to (theme.svg#warm), which it cannot show inside the Handout: embed that picture in the SVG',
+  ])
+})
+
+test('a screenshot an SVG carries where no style is read (an aria-label) is still checked: a key in its metadata stops the export', async () => {
+  // Arrange
+  const png = pngWith([['tEXt', new TextEncoder().encode(`Comment\0${ACCESS_KEY_ID}`)]])
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" aria-label="url(data:image/png;base64,${bytesToBase64(png)})"><rect width="10" height="10"/></svg>`
+  const host = hostWithFiles({ '/r/pages/labelled-data.svg': toBase64(svg) })
+
+  // Act
+  const result = await embedImages(
+    page('![図](labelled-data.svg)\n'),
+    '<p><img src="labelled-data.svg"></p>',
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message])).toEqual([
+    [
+      'HANDOUT_SECRET',
+      'page 3:1: the image labelled-data.svg carries a picture that carries a secret shape (aws-access-key-id) in its metadata; save the picture again without it',
+    ],
+  ])
+})

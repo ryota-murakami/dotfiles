@@ -119,3 +119,38 @@ export const MARKDOWN_TAB_STOP_COLUMNS = 4
 
 /** XLink's namespace: an SVG names a picture in its href, whatever prefix the drawing gives it. */
 export const XLINK_NAMESPACE = 'http://www.w3.org/1999/xlink'
+
+/**
+ * SVG elements whose `href` names another element they take a part from: a gradient or a pattern
+ * that inherits another's stops or tiles, a filter that inherits another's steps (SVG 1.1), and a
+ * text or a motion that follows another's path. Named in another file, that part never loads where a
+ * Handout shows the drawing. An `href` on any other element (a `<g>`) is one nothing draws from.
+ */
+export const SVG_PART_BY_HREF_ELEMENTS: ReadonlySet<string> = new Set([
+  'linearGradient',
+  'radialGradient',
+  'pattern',
+  'filter',
+  'textPath',
+  'mpath',
+  'tref',
+])
+
+/**
+ * Attributes whose value is CSS, where `url(…)` loads something: `style`, and the SVG presentation
+ * attributes that take a paint server, a filter, a clip, a mask, a marker or a cursor. Any other
+ * attribute (an `alt` or an `aria-label` that explains `url(x.png)`) is text, never a file a drawing
+ * needs.
+ */
+export const CSS_ATTRIBUTES: ReadonlySet<string> = new Set([
+  'style',
+  'fill',
+  'stroke',
+  'filter',
+  'clip-path',
+  'mask',
+  'marker-start',
+  'marker-mid',
+  'marker-end',
+  'cursor',
+])
