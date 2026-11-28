@@ -615,6 +615,27 @@ if [ "$code" = 1 ] && grep -q 'page 1 could not be given its permissions' <<< "$
 else
   fail "page whose permissions cannot be carried (exit $code: $out): $(ls -lA "$dir/pages" | tr '\n' ' ')"
 fi
+# An earlier file of the page's number that is a link to a file (under another title: a link at the
+# page's own name is refused before): the new page takes the bits of the file the link points to, not
+# the link's own (a link's are 755 whatever it points to), so a page kept private behind a link stays
+# private. The link goes with the page it was; the file it pointed to is not dw's and stays
+dir=$(two_page_record linked-page-mode)
+printf '# 旧い題\n\n本文 1\n' > "$scratch/linked-page-target.md"
+chmod 600 "$scratch/linked-page-target.md"
+rm -f "$dir/pages/01-一枚目.md"
+ln -s "$scratch/linked-page-target.md" "$dir/pages/01-旧い題.md"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+umask_before=$(umask)
+umask 022
+in_dw record_page 1 "一枚目" "$scratch/panel-source.md" "" quiet
+umask "$umask_before"
+if [ "$code" = 0 ] && [ -f "$dir/pages/01-一枚目.md" ] && [ ! -L "$dir/pages/01-一枚目.md" ] \
+  && [ "$(command stat -f %Lp "$dir/pages/01-一枚目.md")" = 600 ] && [ ! -e "$dir/pages/01-旧い題.md" ] && [ ! -L "$dir/pages/01-旧い題.md" ] \
+  && [ "$(cat "$scratch/linked-page-target.md")" = "$(printf '# 旧い題\n\n本文 1')" ]; then
+  pass "a page that takes the place of a link to a private file is private too: its bits are the file's, not the link's"
+else
+  fail "page replacing a link (exit $code: $out): $(ls -l "$dir/pages" | tr '\n' ' ')"
+fi
 # When the bits of the page it replaces cannot be read (stat fails), the save stops too: the usual
 # bits are for a new page only, and this one may be private
 dir=$(two_page_record page-mode-unread)
