@@ -49,10 +49,12 @@ const URL_REFERENCE = '(?![$`{<]|%(?![0-9A-Fa-f]{2}))'
 const CREDENTIAL = '[A-Za-z0-9._~+/=-]'
 
 /**
- * A credential of sixteen characters or more that does not end in a full stop: one after it ends the
- * sentence, and stays readable.
+ * A credential of sixteen characters or more, taken up to its last character that is no full stop:
+ * a full stop after it ends the sentence, and stays readable. The sixteen are counted with that full
+ * stop, as they were when it was masked too, so a token of fifteen characters that ends a sentence
+ * is still a credential.
  */
-const LONG_CREDENTIAL = `${CREDENTIAL}{15,}[A-Za-z0-9_~+/=-]`
+const LONG_CREDENTIAL = `(?=${CREDENTIAL}{16})${CREDENTIAL}*[A-Za-z0-9_~+/=-]`
 
 /**
  * A credential that looks made by a machine: it has a digit, or, letters alone, two capitals at most
