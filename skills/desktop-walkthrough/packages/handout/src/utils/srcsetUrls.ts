@@ -1,3 +1,5 @@
+import { withoutTrailingCommas } from './withoutTrailingCommas'
+
 /** White space as HTML's srcset reads it: tab, line feed, form feed, return, space. */
 const SRCSET_SPACE = /[\t\n\f\r ]/
 
@@ -33,7 +35,7 @@ export function srcsetUrls(written: string): string[] {
     while (addressEnd < written.length && !SRCSET_SPACE.test(written[addressEnd] ?? '')) addressEnd++
     const address = written.slice(position, addressEnd)
     position = addressEnd
-    const withoutEndingCommas = address.replace(/,+$/, '')
+    const withoutEndingCommas = withoutTrailingCommas(address)
     if (withoutEndingCommas !== '') urls.push(withoutEndingCommas)
     // Commas at the address's end close the candidate: the next address follows at once
     if (withoutEndingCommas !== address) continue

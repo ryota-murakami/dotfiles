@@ -67,3 +67,14 @@ test('parentheses in a descriptor do not nest: the first ) closes them, and the 
   // Assert
   expect(urls).toEqual(['first.png', 'second.png'])
 })
+
+test('a srcset whose address holds a long run of commas is read in time that grows with its length', () => {
+  // Arrange: a run a pattern for "commas at the end" would try from each of its commas
+  const srcset = `first.png${','.repeat(400_000)}x 1x, second.png 2x`
+
+  // Act
+  const urls = srcsetUrls(srcset)
+
+  // Assert
+  expect(urls).toEqual([`first.png${','.repeat(400_000)}x`, 'second.png'])
+})

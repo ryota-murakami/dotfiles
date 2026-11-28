@@ -24,6 +24,7 @@ import { pngChunks } from '../utils/pngChunks'
 import { pngCompressedTexts } from '../utils/pngCompressedTexts'
 import { riffChunks } from '../utils/riffChunks'
 import { srcsetUrls } from '../utils/srcsetUrls'
+import { withoutTrailingCommas } from '../utils/withoutTrailingCommas'
 import { resolvePath } from '../utils/resolvePath'
 import type { ImageMime } from '../utils/sniffImage'
 import { sniffImage } from '../utils/sniffImage'
@@ -665,7 +666,7 @@ function attributeData(attribute: Attr): string[] {
   // A candidate of a srcset ends at the next space (HTML's: tab, line feed, form feed, return, space)
   if (attribute.localName === 'srcset') {
     return Array.from(attribute.value.matchAll(/data:[^\t\n\f\r ]+/gi), (match) =>
-      match[0].replace(/,+$/, ''),
+      withoutTrailingCommas(match[0]),
     )
   }
   const link = asUrl(attribute.value)
