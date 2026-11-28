@@ -176,3 +176,65 @@ test('an id the text has before a drawing does stays the text’s: only that dra
       '<svg><a href="#overview"><text>概要へ戻る</text></a></svg>',
   )
 })
+
+test('a part is never given an id the page already holds: its name gets a number, and its reference follows', () => {
+  // Arrange: the text holds the very id the gradient would be renamed to
+  const content =
+    '<p id="p1-s1-paint0">本文</p><svg><linearGradient id="paint0"></linearGradient><rect fill="url(#paint0)"></rect></svg>'
+
+  // Act
+  const named = ownDrawingIds(page(1), content)
+
+  // Assert
+  expect(named).toBe(
+    '<p id="p1-s1-paint0">本文</p><svg><linearGradient id="p1-s1-paint0-2"></linearGradient><rect fill="url(#p1-s1-paint0-2)"></rect></svg>',
+  )
+})
+
+test('a reference CSS spells with escapes follows the new name: in the id, in the word url, in a quoted address', () => {
+  // Arrange
+  const drawing =
+    '<svg><linearGradient id="paint0"></linearGradient><clipPath id="my clip"></clipPath>' +
+    '<rect fill="url(#p\\61int0)" stroke="u\\72l(#paint0)" clip-path="url(\'#my\\20 clip\')"></rect></svg>'
+
+  // Act
+  const named = ownDrawingIds(page(3), drawing)
+
+  // Assert
+  expect(named).toBe(
+    '<svg><linearGradient id="p3-s1-paint0"></linearGradient><clipPath id="p3-s1-my clip"></clipPath>' +
+      '<rect fill="url(#p3-s1-paint0)" stroke="url(#p3-s1-paint0)" clip-path="url(&quot;#p3-s1-my clip&quot;)"></rect></svg>',
+  )
+})
+
+test('a link written with percent escapes still reaches its part: an escaped letter, and a Japanese id as Markdown writes it', () => {
+  // Arrange: the third link's escape is cut off, so it is no id of the page
+  const content =
+    '<p><a href="#%73tep">手順へ</a> <a href="#%E8%A9%B3%E7%B4%B0">詳細へ</a> <a href="#%E0%A4%A">切れたリンク</a></p>' +
+    '<svg><g id="step"></g><g id="詳細"></g></svg>'
+
+  // Act
+  const named = ownDrawingIds(page(1), content)
+
+  // Assert
+  expect(named).toBe(
+    '<p><a href="#p1-s1-step">手順へ</a> <a href="#p1-s1-詳細">詳細へ</a> <a href="#%E0%A4%A">切れたリンク</a></p>' +
+      '<svg><g id="p1-s1-step"></g><g id="p1-s1-詳細"></g></svg>',
+  )
+})
+
+test('an attribute whose text only looks like CSS stays exactly as written', () => {
+  // Arrange: a Windows path whose last folder is spelled url(…), and a url() inside a CSS comment and inside a string
+  const drawing =
+    '<svg><linearGradient id="paint0"></linearGradient>' +
+    '<rect data-source="C:\\figures\\url(#paint0)" style="/* url(#paint0) */ content: \'url(#paint0)\'"></rect></svg>'
+
+  // Act
+  const named = ownDrawingIds(page(2), drawing)
+
+  // Assert
+  expect(named).toBe(
+    '<svg><linearGradient id="p2-s1-paint0"></linearGradient>' +
+      '<rect data-source="C:\\figures\\url(#paint0)" style="/* url(#paint0) */ content: \'url(#paint0)\'"></rect></svg>',
+  )
+})
