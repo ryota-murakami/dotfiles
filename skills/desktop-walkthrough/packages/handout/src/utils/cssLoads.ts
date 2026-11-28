@@ -61,27 +61,43 @@ export function cssLoads(written: string): string[] {
         break
     }
   })
-  // As the browser's URL parser reads a target: the control characters and spaces around it go
-  // (U+0000 to U+0020, not a no-break space, which stays part of the address), then the tabs and line
-  // feeds inside it. `im\a age.png` loads image.png, and `\a #arrow` is the marker #arrow
   return [...urls, ...sets, ...imports]
-    .map((target) => withoutEdgeControls(target).replace(/[\t\n\r]/g, ''))
+    .map(asUrlReaderTakesIt)
     .filter((target) => target !== '' && !target.startsWith('#'))
 }
 
 /**
- * Whether a string of CSS is data written into the document: a `data:` URI, after the white space and
- * control characters a URL reader drops. Called by {@link cssLoads} for the string of a `type(…)`.
+ * A target as the browser's URL parser reads it: the control characters and spaces around it go
+ * (U+0000 to U+0020, not a no-break space, which stays part of the address), then the tabs and line
+ * feeds inside it. `im\a age.png` loads image.png, `\a #arrow` is the marker #arrow, and
+ * `da\9 ta:image/png;base64,…` is data. Called by {@link cssLoads} for every target it tells, and
+ * by {@link isData} before it judges one.
+ *
+ * @param target - A target as CSS holds it, its escapes decoded.
+ * @returns The address the browser would load.
+ *
+ * @example
+ * asUrlReaderTakesIt(' im\nage.png ') // 'image.png'
+ */
+function asUrlReaderTakesIt(target: string): string {
+  return withoutEdgeControls(target).replace(/[\t\n\r]/g, '')
+}
+
+/**
+ * Whether a string of CSS is data written into the document: a `data:` URI as a URL reader takes it
+ * ({@link asUrlReaderTakesIt}), so one spelled with a tab or a line feed inside (`da\9 ta:`) is data
+ * too. Called by {@link cssLoads} for the string of a `type(…)`.
  *
  * @param target - A string as CSS holds it.
  * @returns Whether it is data rather than a format's name.
  *
  * @example
- * isData(' data:image/png;base64,iVBOR') // true
- * isData('image/png')                    // false
+ * isData(' data:image/png;base64,iVBOR')   // true
+ * isData('da\tta:image/png;base64,iVBOR') // true
+ * isData('image/png')                      // false
  */
 function isData(target: string): boolean {
-  return /^data:/i.test(withoutEdgeControls(target))
+  return /^data:/i.test(asUrlReaderTakesIt(target))
 }
 
 /**

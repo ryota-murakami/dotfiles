@@ -124,3 +124,14 @@ test('data written where an image-set names a format is still told, so that it i
   // Assert
   expect(loads).toEqual(['photo.png', 'data:image/png;base64,iVBOR'])
 })
+
+test('data spelled with an escaped tab where an image-set names a format is still told: a URL reader drops the tab', () => {
+  // Arrange
+  const css = 'a { background: image-set("photo.png" type("da\\9 ta:image/png;base64,iVBOR") 1x) }'
+
+  // Act
+  const loads = cssLoads(css)
+
+  // Assert
+  expect(loads).toEqual(['photo.png', 'data:image/png;base64,iVBOR'])
+})

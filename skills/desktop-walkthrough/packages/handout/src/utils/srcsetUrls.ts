@@ -4,7 +4,7 @@ const SRCSET_SPACE = /[\t\n\f\r ]/
 /**
  * The address of each candidate of a `srcset`, as HTML reads the attribute: an address runs to the next
  * white space, the commas that end it end its candidate, and its descriptors (`2x`, `480w`) run to the
- * next comma outside parentheses.
+ * next comma outside parentheses. Parentheses do not nest there: the first `)` closes them.
  *
  * Why it exists: a picture named only in `srcset` loads like one named in `src`, so a check that reads
  * `src` alone would let a file the Handout does not carry pass. Called by {@link embedImages}'s check
@@ -37,13 +37,14 @@ export function srcsetUrls(written: string): string[] {
     if (withoutEndingCommas !== '') urls.push(withoutEndingCommas)
     // Commas at the address's end close the candidate: the next address follows at once
     if (withoutEndingCommas !== address) continue
-    // Else its descriptors run to the next comma that no parenthesis holds
-    let parenthesisDepth = 0
+    // Else its descriptors run to the next comma that no parenthesis holds. HTML keeps one state
+    // for parentheses, not a depth: the first `)` closes them, however many `(` came before
+    let isInsideParentheses = false
     while (position < written.length) {
       const character = written[position]
-      if (character === '(') parenthesisDepth++
-      else if (character === ')') parenthesisDepth = Math.max(0, parenthesisDepth - 1)
-      else if (character === ',' && parenthesisDepth === 0) break
+      if (character === '(') isInsideParentheses = true
+      else if (character === ')') isInsideParentheses = false
+      else if (character === ',' && !isInsideParentheses) break
       position++
     }
   }
