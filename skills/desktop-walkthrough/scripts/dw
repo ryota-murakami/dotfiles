@@ -192,6 +192,44 @@ record_pages() {
 # and opening a pipe waits for its other end. Called before dw opens or replaces such a file
 plain_or_absent() { [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; }; }
 
+# The entries of the access control list FILE has, its own and those its folder handed down, one per
+# line as ls lists them (a name with a line break stays on its line: -b); nothing for a file without
+# a list. Fails when the file cannot be listed. For a link ls lists the link's own, never the list
+# of the file behind it
+acl_entries() {
+  local listed
+  listed=$(/bin/ls -leb "$1" 2>/dev/null) || return 1
+  printf '%s\n' "$listed" | tail -n +2
+}
+
+# The permission bits the new file STAGED may take from FILE, the file it takes the place of. Bits
+# name no group and hold no access control list: they mean for STAGED what they meant for FILE only
+# when both have the same group and the same list. Where they do not, or where FILE is a link (ls
+# does not show the list of the file behind one), group and others could get through STAGED what
+# FILE kept from them: only the owner's part of the bits is given, for a file that is to be its
+# owner's alone.
+# Prints the bits. 0: FILE's own; 3: the owner's part, and something of FILE's is left behind (a bit
+# for its group or for others, its list, or it was a link); 4: the owner's part, which is all FILE
+# had; 1: FILE's could not be read
+earlier_bits() {
+  local file="$1" staged="$2" had now bits had_list now_list
+  # For a link (-L), the bits and the group of the file it points to: a link's own bits are 755
+  # whatever it points to
+  had=$(/usr/bin/stat -L -f '%Lp %g' "$file" 2>/dev/null) || return 1
+  now=$(/usr/bin/stat -f %g "$staged" 2>/dev/null) || return 1
+  bits="${had% *}"
+  # A list that cannot be read counts as one the other file does not have
+  had_list=$(acl_entries "$file") || had_list="not read"
+  now_list=$(acl_entries "$staged") || now_list="not read either"
+  if [ ! -L "$file" ] && [ "${had#* }" = "$now" ] && [ "$had_list" = "$now_list" ]; then
+    printf '%s' "$bits"
+    return 0
+  fi
+  printf '%o' $((8#$bits & 0700))
+  if [ ! -L "$file" ] && [ $((8#$bits & 0077)) = 0 ] && [ -z "$had_list" ]; then return 4; fi
+  return 3
+}
+
 # An empty file at PATH that its owner alone can read, for what dw stages beside a record's index: the
 # rows may be those of an index made private, and the staged file gets its final permission bits only
 # when it takes the index's place (install_entry). What was under that name goes first (a link there is
@@ -552,7 +590,7 @@ title_slug() {
 # title given with --title ("" when the title came from the page), kept so resume and handout show it.
 # A fifth argument "quiet" skips the journal line (pages added to a record after the fact).
 record_page() {
-  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier
+  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0
   dir=$(record_dir)
   [ -n "$dir" ] || return 0
   # A page number is a whole number from 1 with nine digits at most, as record_pages reads them: any
@@ -646,16 +684,22 @@ record_page() {
     case "$number" in ''|*[!0-9]*) continue ;; esac
     [ "${#number}" -le 9 ] && [ "$((10#$number))" = "$n" ] || continue
     # The permission bits the page had, for the file that takes its place: the tightest of them when
-    # the number had more than one file. Read through a link (-L): a link's own bits are 755 whatever
-    # it points to, and the file behind it may be private
-    if ! earlier=$(/usr/bin/stat -L -f %Lp "$old" 2>/dev/null); then
-      # Bits that cannot be read are no reason to give the usual ones: the page may be private
-      record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
-      rm -f "$part" "$sections.part.$$"
-      release_lock 8
-      echo "dw: page $n: the permissions of its earlier file $(basename "$old") could not be read: the record was left as it was" >&2
-      return 1
-    fi
+    # the number had more than one file. Only as far as they mean the same for the new file
+    # (earlier_bits): a page whose group or access control list the new file does not have, or one
+    # that was a link, gives its owner's bits alone
+    earlier=$(earlier_bits "$old" "$part")
+    case $? in
+      0) ;;
+      3) owner_only=1; left_behind=1 ;;
+      4) owner_only=1 ;;
+      *)
+        # Bits that cannot be read are no reason to give the usual ones: the page may be private
+        record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
+        rm -f "$part" "$sections.part.$$"
+        release_lock 8
+        echo "dw: page $n: the permissions of its earlier file $(basename "$old") could not be read: the record was left as it was" >&2
+        return 1 ;;
+    esac
     if [ -n "$mode" ]; then mode=$(printf '%o' $((8#$mode & 8#$earlier))); else mode="$earlier"; fi
     # A short name, whatever the length of the file's own (a long title nears the 255-byte limit)
     if ! mv "$old" "$dir/pages/.$nn.aside.$$.${#aside[@]}" 2>/dev/null; then
@@ -669,8 +713,11 @@ record_page() {
   done
   # The page's permission bits before it takes its name: those of the page it replaces, so a page made
   # private stays private; else those a plain write gives a new file, as the record's other files
-  # have (the copy above took the panel's, its owner's alone). Without them it is not published
-  if ! chmod "${mode:-$(printf '%o' $((0666 & ~$(umask))))}" "$part" 2>/dev/null; then
+  # have (the copy above took the panel's, its owner's alone). A page that is its owner's alone
+  # (owner_only) loses the list its folder handed down too (chmod -N): an entry there could let in
+  # who the earlier file kept out. Without all of that it is not published
+  if { [ "$owner_only" = 1 ] && ! chmod -N "$part" 2>/dev/null; } \
+    || ! chmod "${mode:-$(printf '%o' $((0666 & ~$(umask))))}" "$part" 2>/dev/null; then
     record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
     rm -f "$part" "$sections.part.$$"
     release_lock 8
@@ -695,6 +742,11 @@ record_page() {
     return 1
   fi
   for ((i = 0; i < ${#aside[@]}; i++)); do rm -f "$dir/pages/.$nn.aside.$$.$i"; done
+  # Said when something of the earlier file was left behind, so once: the next save finds a file
+  # that is its owner's alone already
+  if [ "$left_behind" = 1 ]; then
+    echo "dw: page $n: the file it took the place of was a link, or its group or its access control list was not the one a new file gets here: the new file is its owner's alone; set its group, its list or its permissions again if others should read it" >&2
+  fi
   record_handbook "$dir"
   release_lock 8
   [ "$quiet" = quiet ] || journal "📖 解説 ${n}「${title}」 → pages/$nn-${slug}.md"
