@@ -251,12 +251,17 @@ func readForBuilder(atPath path: String) -> [String: Any] {
 /// The text of the current errno.
 func errnoText() -> String { String(cString: strerror(errno)) }
 
-/// The usual permissions of a new file: 0666 without the umask.
-func newFileMode() -> mode_t {
+/// The process's umask, read once as the renderer starts (this file's top-level code runs in order,
+/// before any other thread exists). Reading it means setting it, to 0 and back: read later, a file
+/// another thread made in that moment would get no mask at all.
+let startupUmask: mode_t = {
     let mask = umask(0)
     umask(mask)
-    return 0o666 & ~mask
-}
+    return mask
+}()
+
+/// The usual permissions of a new file: 0666 without the umask (`startupUmask`).
+func newFileMode() -> mode_t { 0o666 & ~startupUmask }
 
 /// The SHA-256 of what the file open at `descriptor` holds, read from its start; nil when it cannot be
 /// read. Used to tell a save from a change of metadata alone (an extended attribute, a chmod), which
