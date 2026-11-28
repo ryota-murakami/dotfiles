@@ -37,4 +37,7 @@ case "${FAKE_MODE:-zero}" in
     exit 3 ;;
   failed)
     printf '%s\n' '{"type":"complete","status":"review_failed"}' ;;
+  reused)
+    printf '%s\n' '{"type":"status","phase":"setting_up"}' \
+      '{"type":"complete","status":"review_completed","findings":0,"outcome":"completed","message":"No fresh detailed file review was performed in this run.","reused":true}' ;;
 esac
