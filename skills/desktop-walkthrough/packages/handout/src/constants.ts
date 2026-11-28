@@ -174,5 +174,9 @@ export const WOFF2_OWN_TAG = 63
 export const WOFF2_GLYF_TAG = 10
 export const WOFF2_LOCA_TAG = 11
 
+/** The names glyf and loca as the four bytes of a tag written out in full (a WOFF2 table may name itself so). */
+export const WOFF2_GLYF_NAME = 0x676c7966
+export const WOFF2_LOCA_NAME = 0x6c6f6361
+
 /** The most bytes a WOFF2 length (UIntBase128) takes. */
 export const WOFF2_BASE128_BYTES = 5
