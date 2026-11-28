@@ -552,7 +552,7 @@ title_slug() {
 # title given with --title ("" when the title came from the page), kept so resume and handout show it.
 # A fifth argument "quiet" skips the journal line (pages added to a record after the fact).
 record_page() {
-  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status
+  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier
   dir=$(record_dir)
   [ -n "$dir" ] || return 0
   # A page number is a whole number from 1 with nine digits at most, as record_pages reads them: any
@@ -645,6 +645,11 @@ record_page() {
     base=$(basename "$old"); number="${base%%-*}"
     case "$number" in ''|*[!0-9]*) continue ;; esac
     [ "${#number}" -le 9 ] && [ "$((10#$number))" = "$n" ] || continue
+    # The permission bits the page had, for the file that takes its place: the tightest of them when
+    # the number had more than one file
+    if earlier=$(/usr/bin/stat -f %Lp "$old" 2>/dev/null); then
+      if [ -n "$mode" ]; then mode=$(printf '%o' $((8#$mode & 8#$earlier))); else mode="$earlier"; fi
+    fi
     # A short name, whatever the length of the file's own (a long title nears the 255-byte limit)
     if ! mv "$old" "$dir/pages/.$nn.aside.$$.${#aside[@]}" 2>/dev/null; then
       record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
@@ -655,6 +660,16 @@ record_page() {
     fi
     aside+=("$old")
   done
+  # The page's permission bits before it takes its name: those of the page it replaces, so a page made
+  # private stays private; else those a plain write gives a new file, as the record's other files
+  # have (the copy above took the panel's, its owner's alone). Without them it is not published
+  if ! chmod "${mode:-$(printf '%o' $((0666 & ~$(umask))))}" "$part" 2>/dev/null; then
+    record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
+    rm -f "$part" "$sections.part.$$"
+    release_lock 8
+    echo "dw: page $n could not be given its permissions in the record ($dir/pages): its earlier version stays" >&2
+    return 1
+  fi
   if ! mv "$part" "$page" 2>/dev/null; then
     record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
     rm -f "$part" "$sections.part.$$"
