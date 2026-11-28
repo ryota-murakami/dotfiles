@@ -3,7 +3,9 @@ const VIEW_FRAGMENT_LIMIT_CHARS = 256
 
 /**
  * A fragment that names a view of an SVG: an element's id (`#detail`, a `<view>` or any part to
- * show), or a view spelled out (`#svgView(viewBox(0,0,10,10))`).
+ * show), or a view spelled out (`#svgView(viewBox(0,0,10,10))`). The id is one of ASCII letters,
+ * digits and `_ . : -`: a name in other letters (or its `%` escapes) is not carried, and the Handout
+ * shows the whole drawing.
  */
 const SVG_VIEW = /^#(?:[A-Za-z_][\w.:-]*|svgView\([\w.,;%()\s-]*\))$/
 
