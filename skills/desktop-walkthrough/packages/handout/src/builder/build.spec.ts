@@ -120,6 +120,37 @@ test('a Record that passes every check becomes one verified Handout with its pag
   expect(html).not.toContain('.rd-mark')
 })
 
+test('a drawing’s part is never named after an id another page holds: the pages of a Handout are one document', async () => {
+  // Arrange: page 2 holds the very id the gradient of page 1 would be renamed to
+  const sharing = {
+    1: {
+      report: { type: 'rendered' as const, page: 1, diagrams: 0, errors: [], libs: allLibraries },
+      probe: {
+        html: '<h1>書き出しの流れ</h1><svg><linearGradient id="paint0"></linearGradient><rect fill="url(#paint0)"></rect></svg>',
+        diagrams: [],
+      },
+    },
+    2: {
+      report: { type: 'rendered' as const, page: 2, diagrams: 1, errors: [], libs: allLibraries },
+      probe: {
+        html: `<h1>判定の仕組み</h1>${DIAGRAM_HTML}<p id="p1-s1-paint0">本文</p>`,
+        diagrams: [{ id: 'p2-d1', labels: [label] }],
+      },
+    },
+  }
+  const { host } = fakeHost({ renders: sharing })
+
+  // Act
+  const outcome = await buildHandout(input, dependencies(host))
+
+  // Assert
+  const html = outcome.ok ? outcome.html : ''
+  expect(html).toContain(
+    '<svg><linearGradient id="p1-s1-paint0-2"></linearGradient><rect fill="url(#p1-s1-paint0-2)"></rect></svg>',
+  )
+  expect(html).toContain('<p id="p1-s1-paint0">本文</p>')
+})
+
 test('a secret stops the export before a single page is rendered', async () => {
   // Arrange
   const { host, requests } = fakeHost({})

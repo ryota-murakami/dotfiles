@@ -39,7 +39,7 @@ import { createImageLedger, embedImages } from './images'
 import { judgeRenderedPage, missingLibraries } from './judge'
 import { checkHandout, handoutCheckSchema, measurePage, pageMeasurementSchema, probeBody } from './probes'
 import { drawnFiles, localLinks, unembeddableResources } from './references'
-import { ownDrawingIds } from './drawingIds'
+import { idsOf, ownDrawingIds } from './drawingIds'
 import { sanitizePage } from './sanitize'
 import { scanForSecrets, scanRenderedPage } from './scan'
 import { handoutCss } from './template'
@@ -149,11 +149,11 @@ export async function buildHandout(
   // Diagram parts drawn from another file, read before the sanitizer drops a <use> or a file: address
   const drawn = embedded.flatMap(({ page, html }) => drawnFiles(page, html))
 
-  // Sanitized, then the ids inside a page's own drawings named for this page: pages share one document
-  const sanitized = embedded.map(({ page, html }) => ({
-    page,
-    html: ownDrawingIds(page, sanitizePage(html)),
-  }))
+  // Sanitized, then the ids inside a page's own drawings named for this page: pages share one
+  // document, so a new name is none of the ids any page holds (read before one is renamed)
+  const clean = embedded.map(({ page, html }) => ({ page, html: sanitizePage(html) }))
+  const takenIds = new Set(clean.flatMap(({ html }) => idsOf(html)))
+  const sanitized = clean.map(({ page, html }) => ({ page, html: ownDrawingIds(page, html, takenIds) }))
   // The colleague receives the sanitized HTML: a value the source spelled with HTML entities or
   // escapes passed the first scan in disguise and reads here in the clear
   const disguised = sanitized.flatMap(({ page, html }) => scanRenderedPage(page, html))

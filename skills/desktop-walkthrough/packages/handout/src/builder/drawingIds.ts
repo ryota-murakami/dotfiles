@@ -1,4 +1,4 @@
-import { XLINK_NAMESPACE } from '../constants'
+import { CSS_ATTRIBUTES, XLINK_NAMESPACE } from '../constants'
 import type { HandoutPage } from '../contract'
 import { cssUrls } from '../utils/cssLoads'
 import { isDrawnDiagram } from '../utils/isDrawnDiagram'
@@ -34,6 +34,9 @@ const ID_LIST_ATTRIBUTES: ReadonlySet<string> = new Set([
  *
  * @param page - The page the content belongs to (its number goes into the new names).
  * @param html - The page's sanitized content.
+ * @param taken - The ids no part may be named after: those every page of the Handout holds as written
+ *   ({@link idsOf}), since the pages share one document. The names given here are added to it, so
+ *   one set serves every page of an export. Left out, only this page's ids count.
  * @returns The content with the ids inside its own drawings renamed, and the page's references to
  *   them with them; unchanged when it holds no such drawing, or none with an id.
  *
@@ -41,7 +44,7 @@ const ID_LIST_ATTRIBUTES: ReadonlySet<string> = new Set([
  * ownDrawingIds(page3, '<svg><linearGradient id="paint0"/><rect fill="url(#paint0)"/></svg>')
  * // '<svg><linearGradient id="p3-s1-paint0"/><rect fill="url(#p3-s1-paint0)"/></svg>'
  */
-export function ownDrawingIds(page: HandoutPage, html: string): string {
+export function ownDrawingIds(page: HandoutPage, html: string, taken: Set<string> = new Set()): string {
   const holder = document.createElement('template')
   holder.innerHTML = html
   // The page's own drawings: not one inside another (it is renamed with its outer one), and not a
@@ -56,9 +59,9 @@ export function ownDrawingIds(page: HandoutPage, html: string): string {
   for (const part of Array.from(holder.content.querySelectorAll('[id]'))) {
     if (part.id !== '' && !firstWithId.has(part.id)) firstWithId.set(part.id, part)
   }
-  // A new name is none of the ids the page holds as written (a page can hold `p1-s1-paint0` itself),
-  // nor one given already
-  const taken = new Set(firstWithId.keys())
+  // A new name is none of the ids a page holds as written (one can hold `p1-s1-paint0` itself), nor
+  // one given already: this page's ids are among them whether or not the caller listed them
+  for (const id of firstWithId.keys()) taken.add(id)
   // Every drawing's ids get their new names; `pageNames` keeps those the rest of the page reaches
   // too (the ids whose first part on the page is inside a drawing)
   const pageNames = new Map<string, string>()
@@ -127,7 +130,9 @@ function renameReferences(element: Element, renamed: ReadonlyMap<string, string>
       continue
     }
     // A paint server, a clip, a mask, a marker or a filter of a drawing: `url(#paint0)`, in a
-    // presentation attribute or in a style, read as CSS reads it (`u\\72l(#p\\61int0)` is the same)
+    // presentation attribute or in a style, read as CSS reads it (`u\\72l(#p\\61int0)` is the same).
+    // Any other attribute holds text (`aria-label="see url(#paint0)"`), which stays as written
+    if (!CSS_ATTRIBUTES.has(attribute.name)) continue
     if (!/url\(/i.test(value) && !value.includes('\\')) continue
     const { css, urls } = cssUrls(value)
     let rewritten = css
@@ -145,7 +150,27 @@ function renameReferences(element: Element, renamed: ReadonlyMap<string, string>
 }
 
 /**
- * A name no part of the page has yet: the wanted one, else the wanted one with the first number
+ * The ids a page's content holds, as written.
+ *
+ * Why it exists: a Handout is one document, so a drawing's part must not be named after an id any
+ * of its pages holds: page 1 may hold `p2-s1-paint0`, the very name a gradient of page 2 would get.
+ * Called by {@link buildHandout} for every sanitized page before any drawing is renamed; the ids of
+ * all pages together are what {@link ownDrawingIds} keeps clear of.
+ *
+ * @param html - A page's sanitized content.
+ * @returns Every id in it that names something (an empty one does not), in the order they stand.
+ *
+ * @example
+ * idsOf('<h2 id="setup">準備</h2><svg><rect id="box"></rect></svg>') // ['setup', 'box']
+ */
+export function idsOf(html: string): string[] {
+  const holder = document.createElement('template')
+  holder.innerHTML = html
+  return Array.from(holder.content.querySelectorAll('[id]'), (part) => part.id).filter((id) => id !== '')
+}
+
+/**
+ * A name no part of the Handout has yet: the wanted one, else the wanted one with the first number
  * from 2 that makes it free.
  *
  * Why it exists: a page can hold the very id a drawing's part would be renamed to
@@ -153,7 +178,7 @@ function renameReferences(element: Element, renamed: ReadonlyMap<string, string>
  * wrong one. Called by {@link ownDrawingIds} for each id of a drawing.
  *
  * @param wanted - The name the part would get: its drawing's prefix and its id.
- * @param taken - The ids the page holds as written, and the names given so far.
+ * @param taken - The ids the pages hold as written, and the names given so far.
  * @returns A name that is none of them.
  *
  * @example
