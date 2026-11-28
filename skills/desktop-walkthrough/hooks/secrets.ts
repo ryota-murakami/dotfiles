@@ -49,6 +49,14 @@ const URL_REFERENCE = '(?![$`{<]|%(?![0-9A-Fa-f]{2}))'
 const CREDENTIAL = '[A-Za-z0-9._~+/=-]'
 
 /**
+ * A credential of sixteen characters or more, taken up to its last character that is no full stop:
+ * a full stop after it ends the sentence, and stays readable. The sixteen are counted with that full
+ * stop, as they were when it was masked too, so a token of fifteen characters that ends a sentence
+ * is still a credential.
+ */
+const LONG_CREDENTIAL = `(?=${CREDENTIAL}{16})${CREDENTIAL}*[A-Za-z0-9_~+/=-]`
+
+/**
  * A credential that looks made by a machine: it has a digit, or, letters alone, two capitals at most
  * one small letter apart beside small letters (random letters, `AbCd`, `dXNl`). A word of prose after
  * `Bearer` has neither, and neither has a camelCase placeholder (`YourGitHubTokenHere`), whose capitals
@@ -69,9 +77,47 @@ const BASIC_CREDENTIAL =
   '(?:(?=[A-Za-z]*[0-9+/=])|(?=[A-Za-z0-9+/]*?[A-Z][a-z]?[A-Z])(?=[A-Z0-9+/=]*[a-z]))' +
   '(?:[A-Za-z0-9+/]{4}){1,256}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?(?![A-Za-z0-9_~+/=-]|\\.[A-Za-z0-9._~+/=-])'
 
+/**
+ * Whether the credential of an `Authorization: Basic` header is base64 of `user:password`: printable
+ * characters with a colon among them. Either side of the colon may be empty: a token is sent as
+ * `:token` or as `token:` where there is no user name or no password. A credential of letters alone
+ * that does not look encoded (`YjphYmdh`) is one all the same, and a word of prose (`auth`,
+ * `AuthData`) decodes to no such pair. Called for the shape `authorization-header` that goes by what
+ * the credential decodes to.
+ *
+ * @param credential - The header's credential: whole groups of four base64 characters, padded or not.
+ * @returns Whether it decodes to a user name, a colon and a password.
+ *
+ * @example
+ * decodesToUserAndPassword('YjphYmdh') // true: `b:abga`
+ * decodesToUserAndPassword('OmlhYmdh') // true: `:iabga`, no user name
+ * decodesToUserAndPassword('AuthData') // false
+ */
+function decodesToUserAndPassword(credential: string): boolean {
+  try {
+    return /^[\x20-\x7e]*:[\x20-\x7e]*$/.test(atob(credential))
+  } catch {
+    return false
+  }
+}
+
 /** A word as a pattern that matches it in any case (HTTP header names and schemes are case-insensitive). */
 const anyCase = (word: string) =>
   word.replace(/[A-Za-z]/g, (letter) => `[${letter.toUpperCase()}${letter.toLowerCase()}]`)
+
+/**
+ * One shape a secret takes in text: its name, its pattern, and what is shown in its place (`$1`, `$2`
+ * are the pattern's groups). A fourth element, when there is one, is asked about each match (the
+ * whole match first, then its groups) and may say it is no secret after all: what a pattern alone
+ * cannot tell, such as what a value decodes to, or can tell only by reading a long run again from
+ * every place a match could start (whether a key holds a digit).
+ */
+type SecretPattern = readonly [
+  name: string,
+  pattern: RegExp,
+  replacement: string,
+  accepts?: (groups: readonly string[]) => boolean,
+]
 
 /**
  * The shapes a secret takes in text, each with what is shown in its place (`$1`, `$2` are the
@@ -85,7 +131,7 @@ const anyCase = (word: string) =>
  * searched by {@link findSecrets}, which reports a shape by its name (the first element), a stable
  * word a message can print where the value must not be.
  */
-const SECRET_PATTERNS: ReadonlyArray<readonly [name: string, pattern: RegExp, replacement: string]> = [
+const SECRET_PATTERNS: ReadonlyArray<SecretPattern> = [
   // Private key blocks, whole; then the head of one whose end was cut off
   ['private-key', /-----BEGIN ([A-Z ]*)PRIVATE KEY-----[\s\S]*?-----END \1PRIVATE KEY-----/g, `-----BEGIN $1PRIVATE KEY-----${MASK}-----END $1PRIVATE KEY-----`],
   ['private-key-head', /-----BEGIN ([A-Z ]*)PRIVATE KEY-----[A-Za-z0-9+/=\s]{40,}/g, `-----BEGIN $1PRIVATE KEY-----${MASK}`],
@@ -95,13 +141,25 @@ const SECRET_PATTERNS: ReadonlyArray<readonly [name: string, pattern: RegExp, re
     'authorization-header',
     new RegExp(
       // HTTP allows a tab as well as spaces around the scheme (an HTTP trace keeps it)
-      `\\b(?:(${anyCase('Bearer')})[ \\t]+${REFERENCE}${machineMade}${CREDENTIAL}{16,}` +
+      `\\b(?:(${anyCase('Bearer')})[ \\t]+${REFERENCE}${machineMade}${LONG_CREDENTIAL}` +
         // A short padded credential, or one as long as a Bearer token in any spelling (unpadded, base64url)
         `|(${anyCase('Authorization')}:[ \\t]*${anyCase('Basic')})[ \\t]+${REFERENCE}` +
-        `(?:${BASIC_CREDENTIAL}|${machineMade}${CREDENTIAL}{16,}))`,
+        `(?:${BASIC_CREDENTIAL}|${machineMade}${LONG_CREDENTIAL}))`,
       'g',
     ),
     `$1$2 ${MASK}`,
+  ],
+  // A Basic credential the shape above leaves (letters alone, nothing that looks encoded) is still one
+  // when it decodes to `user:password`: decided by decoding it, which no pattern can
+  [
+    'authorization-header',
+    new RegExp(
+      `\\b(${anyCase('Authorization')}:[ \\t]*${anyCase('Basic')})[ \\t]+${REFERENCE}` +
+        `((?:[A-Za-z0-9+/]{4}){1,256}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)(?![A-Za-z0-9_~+/=-]|\\.[A-Za-z0-9._~+/=-])`,
+      'g',
+    ),
+    `$1 ${MASK}`,
+    (groups) => decodesToUserAndPassword(groups[2] ?? ''),
   ],
   // JSON Web Tokens: header and payload both begin with base64 `{"`
   ['json-web-token', /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, `eyJ${MASK}`],
@@ -113,11 +171,15 @@ const SECRET_PATTERNS: ReadonlyArray<readonly [name: string, pattern: RegExp, re
     `$1${MASK}`,
   ],
   // API keys known by a prefix whose body also has `-` and `_`: OpenAI, Anthropic, GitHub fine-grained,
-  // GitLab, Slack, 1Password service accounts, Sentry, Figma
+  // GitLab, Slack, 1Password service accounts, Sentry, Figma. A key has a digit somewhere in its body;
+  // letters and dashes alone (`sk-learn-…`) are prose. The digit is looked for in the body once it is
+  // matched, not ahead of it: a look ahead has to stop somewhere (it stopped after 256 characters, and
+  // a longer key went unseen), or else read a long run again from every `sk-` in it
   [
     'prefixed-api-key-with-dashes',
-    /\b(sk-(?:ant-|proj-|svcacct-)?|github_pat_|glpat-|xox[abeprs]-|ops_eyJ|sntry[su]_|figd_)(?=[A-Za-z0-9_-]{0,256}\d)[A-Za-z0-9_-]{20,}/g,
+    /\b(sk-(?:ant-|proj-|svcacct-)?|github_pat_|glpat-|xox[abeprs]-|ops_eyJ|sntry[su]_|figd_)([A-Za-z0-9_-]{20,})/g,
     `$1${MASK}`,
+    (groups) => /\d/.test(groups[2] ?? ''),
   ],
   // Keys whose prefix is short, so the whole shape is asked for: Google API keys, Google OAuth access
   // tokens, SendGrid keys (two parts), Resend keys (two parts)
@@ -144,7 +206,9 @@ const SECRET_PATTERNS: ReadonlyArray<readonly [name: string, pattern: RegExp, re
     ),
     `$1${MASK}`,
   ],
-  // The password of a connection string: `scheme://user:password@host`
+  // The password of a connection string: `scheme://user:password@host`. The scheme is read up to 32
+  // characters, on purpose: the ones that carry a password are far shorter (`postgresql+psycopg2`,
+  // `mongodb+srv`), and every character more is read again at each boundary of a long dotted run
   ['connection-string-password', new RegExp(`(\\b[a-z][a-z0-9+.-]{0,31}:\\/\\/[^\\s:@/]+:)${REFERENCE}${mixed('[^\\s@/]')}[^\\s@/]{8,}(@)`, 'gi'), `$1${MASK}$2`],
   // NAME=value where the name says secret, the value ending where the assignment does
   [
@@ -179,7 +243,19 @@ const SECRET_PATTERNS: ReadonlyArray<readonly [name: string, pattern: RegExp, re
  * maskSecrets('open https://app.test/verify?expires=1&signature=0f3a9c…') // '…&signature=•••'
  */
 export function maskSecrets(text: string): string {
-  return SECRET_PATTERNS.reduce((shown, [, pattern, replacement]) => shown.replace(pattern, replacement), text)
+  return SECRET_PATTERNS.reduce((shown, [, pattern, replacement, accepts]) => {
+    if (accepts === undefined) return shown.replace(pattern, replacement)
+    // A shape that asks about each match: one it turns down stays as it is, the others are shown as
+    // the replacement says, its `$1`, `$2` filled with the match's groups
+    return shown.replace(pattern, (...found) => {
+      // The whole match and its groups come first; the match's position (a number) follows them
+      const groups = found
+        .slice(0, found.findIndex((part) => typeof part === 'number'))
+        .map((part) => (typeof part === 'string' ? part : ''))
+      if (!accepts(groups)) return groups[0] ?? ''
+      return replacement.replace(/\$(\d)/g, (_reference, group: string) => groups[Number(group)] ?? '')
+    })
+  }, text)
 }
 
 /** Where a secret shape was found in a text: which shape, and where it begins. Never the value. */
@@ -215,9 +291,11 @@ export function findSecrets(text: string): SecretFinding[] {
   const lineStarts = [0]
   for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) lineStarts.push(index + 1)
   const findings: SecretFinding[] = []
-  for (const [name, pattern] of SECRET_PATTERNS) {
+  for (const [name, pattern, , accepts] of SECRET_PATTERNS) {
     // matchAll works on a copy of the pattern: its lastIndex stays untouched for maskSecrets
     for (const match of text.matchAll(pattern)) {
+      // A shape that asks about each match counts only the ones it takes, as maskSecrets masks them
+      if (accepts !== undefined && !accepts(Array.from(match, (part) => part ?? ''))) continue
       const start = match.index ?? 0
       const end = start + match[0].length
       // A shape never counts text an earlier shape already found, as maskSecrets never re-masks it
