@@ -14,6 +14,9 @@ cd "$(dirname "$0")/.." || exit 1
 failures=0
 pass() { printf '  ✓ %s\n' "$1"; }
 fail() { printf '  ✗ %s\n' "$1"; failures=$((failures + 1)); }
+# A case this machine cannot set up (an account in one group only): said, counted, and no failure
+unchecked_cases=0
+unchecked() { printf '  - %s (not checked)\n' "$1"; unchecked_cases=$((unchecked_cases + 1)); }
 
 # Every path below is made under it: without one the run stops before anything is written
 if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
@@ -706,7 +709,8 @@ else
   fail "page whose earlier file had a list (exit $code: $out): $(/bin/ls -le "$dir/pages" | tr '\n' ' ')"
 fi
 # Nor do bits name a group: a page its own group read (640) would be readable by the folder's group
-# once replaced, which is another one
+# once replaced, which is another one. The case needs a second group this account can give a file to.
+# Without one the page keeps its group, and its bits rightly, so nothing here is checked: said
 dir=$(two_page_record page-group)
 folder_group=$(/usr/bin/stat -f %g "$dir/pages")
 other_group=""
@@ -714,14 +718,17 @@ for group in $(id -G); do
   if [ "$group" != "$folder_group" ]; then other_group="$group"; break; fi
 done
 chmod 640 "$dir/pages/01-一枚目.md"
-chgrp "$other_group" "$dir/pages/01-一枚目.md"
-printf '%s' "$dir" > "$DW_HOME/record_dir"
-in_dw record_page 1 "一枚目" "$scratch/panel-source.md" "" quiet
-if [ "$code" = 0 ] && [ "$(/usr/bin/stat -f '%Lp %g' "$dir/pages/01-一枚目.md")" = "600 $folder_group" ] \
-  && grep -q "page 1: .* the new file is its owner's alone" <<< "$out"; then
-  pass "a page whose earlier file belonged to another group is its owner's alone once shown again: its bits named that group"
+if [ -z "$other_group" ] || ! chgrp "$other_group" "$dir/pages/01-一枚目.md" 2> /dev/null; then
+  unchecked "a page whose earlier file belonged to another group: this account has no second group to give a file to"
 else
-  fail "page whose earlier file had another group, $other_group not $folder_group (exit $code: $out): $(/usr/bin/stat -f '%Lp %g' "$dir/pages/01-一枚目.md" 2>&1)"
+  printf '%s' "$dir" > "$DW_HOME/record_dir"
+  in_dw record_page 1 "一枚目" "$scratch/panel-source.md" "" quiet
+  if [ "$code" = 0 ] && [ "$(/usr/bin/stat -f '%Lp %g' "$dir/pages/01-一枚目.md")" = "600 $folder_group" ] \
+    && grep -q "page 1: .* the new file is its owner's alone" <<< "$out"; then
+    pass "a page whose earlier file belonged to another group is its owner's alone once shown again: its bits named that group"
+  else
+    fail "page whose earlier file had another group, $other_group not $folder_group (exit $code: $out): $(/usr/bin/stat -f '%Lp %g' "$dir/pages/01-一枚目.md" 2>&1)"
+  fi
 fi
 # A list the folder hands down to every file in it is the new file's too: the bits mean the same as
 # before, and are kept. A page whose list was taken off there to keep it private stays private,
@@ -2057,5 +2064,11 @@ else
 fi
 
 echo
-if [ "$failures" = 0 ]; then echo "dw-check: every case passed"; else echo "dw-check: $failures case(s) failed"; fi
+if [ "$failures" != 0 ]; then
+  echo "dw-check: $failures case(s) failed"
+elif [ "$unchecked_cases" != 0 ]; then
+  echo "dw-check: every case this machine could set up passed ($unchecked_cases not checked)"
+else
+  echo "dw-check: every case passed"
+fi
 [ "$failures" = 0 ]
