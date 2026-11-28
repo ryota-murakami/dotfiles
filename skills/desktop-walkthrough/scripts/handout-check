@@ -530,6 +530,34 @@ else
   fail "permissions on re-export ($(stat -f '%Lp' "$RECORDS/private/handout.html")): $out"
 fi
 
+# The Finder tags its owner gave a Handout live in extended attributes of that file, and a replaced
+# Handout is a new file: they are carried to it, the label colour (FinderInfo) with them
+new_record tagged
+export_record tagged
+finder_info="$(printf '00%.0s' 1 2 3 4 5 6 7 8 9)0c$(printf '00%.0s' $(seq 1 22))"
+xattr -w com.apple.metadata:_kMDItemUserTags 'dw-check: 重要' "$RECORDS/tagged/handout.html"
+xattr -wx com.apple.FinderInfo "$finder_info" "$RECORDS/tagged/handout.html"
+tagged_before=$(/usr/bin/stat -f '%i' "$RECORDS/tagged/handout.html")
+export_record tagged
+if [ "$code" = 0 ] && [ "$(/usr/bin/stat -f '%i' "$RECORDS/tagged/handout.html")" != "$tagged_before" ] \
+  && [ "$(xattr -p com.apple.metadata:_kMDItemUserTags "$RECORDS/tagged/handout.html" 2>&1)" = 'dw-check: 重要' ] \
+  && [ "$(xattr -px com.apple.FinderInfo "$RECORDS/tagged/handout.html" 2>&1 | tr -d ' \n' | tr 'A-F' 'a-f')" = "$finder_info" ] \
+  && ! grep -q 'Finder tags' <<< "$out"; then
+  pass "a re-exported Handout keeps the Finder tags and the label colour of the one it replaces"
+else
+  fail "Finder tags on re-export (exit $code): $(xattr -l "$RECORDS/tagged/handout.html" 2>&1 | head -3 | tr '\n' ' ') / $out"
+fi
+# Tags that cannot be carried (an attribute past the limit) stop nothing: the Handout is replaced, and
+# the export says its tags are missing
+xattr -w com.apple.metadata:_kMDItemUserTags "$(head -c 70000 /dev/zero | tr '\0' 'a')" "$RECORDS/tagged/handout.html"
+export_record tagged
+if [ "$code" = 0 ] && grep -q 'the Finder tags of the earlier Handout could not be carried over' <<< "$out" \
+  && ! xattr -p com.apple.metadata:_kMDItemUserTags "$RECORDS/tagged/handout.html" > /dev/null 2>&1; then
+  pass "Finder tags that cannot be carried are said, and the Handout is replaced all the same"
+else
+  fail "Finder tags past the limit (exit $code): $out"
+fi
+
 # A Handout name near a file name's 255-byte limit: the staging folder beside it (named after it, with
 # a pid and a UUID) must still fit, so the export publishes and leaves no folder behind
 new_record long-name
