@@ -519,6 +519,37 @@ else
   fail "key in a WOFF2 font's compressed tables (exit $code): $(sed "s/$font_key/(the key)/g" <<< "$out")"
 fi
 
+# A Handout is one document, and an id names a part of the whole document: two pages whose drawings
+# both call their gradient paint0 each keep their own, under a name of that page. A second drawing of
+# page 1 that paints with the first one's gradient (a page's drawings may share one) still finds it
+new_record same-ids
+for page in "$RECORDS/same-ids/pages/"0[12]-*.md; do
+  printf '\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10" width="200"><defs><linearGradient id="paint0"><stop offset="0" stop-color="#5ccc9e"/><stop offset="1" stop-color="#2f6f57"/></linearGradient></defs><rect width="20" height="10" fill="url(#paint0)"/></svg>\n' >> "$page"
+done
+printf '\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10" width="200"><circle cx="10" cy="5" r="4" fill="url(#paint0)"/></svg>\n' >> "$(printf '%s\n' "$RECORDS/same-ids/pages/"01-*.md | head -1)"
+export_record same-ids
+if [ "$code" = 0 ] && grep -q '<linearGradient id="p1-s1-paint0">' "$RECORDS/same-ids/handout.html" \
+  && [ "$(grep -o 'fill="url(#p1-s1-paint0)"' "$RECORDS/same-ids/handout.html" | wc -l | tr -d ' ')" = 2 ] \
+  && grep -q '<linearGradient id="p2-s1-paint0">' "$RECORDS/same-ids/handout.html" \
+  && grep -q 'fill="url(#p2-s1-paint0)"' "$RECORDS/same-ids/handout.html" \
+  && ! grep -q 'id="paint0"' "$RECORDS/same-ids/handout.html"; then
+  pass "drawings on two pages that share an id each keep their own gradient in the Handout, and a drawing that borrows one still finds it"
+else
+  fail "drawings that share an id (exit $code): $(grep -o '[a-z-]*="[^"]*paint0[^"]*"' "$RECORDS/same-ids/handout.html" 2>/dev/null | sort -u | tr '\n' ' ') / $out"
+fi
+
+# A drawing shown through one of its views (figure.svg#detail) shows that view in the Handout too: the
+# fragment goes after the data the drawing is embedded as, and the finished file decodes it
+new_record svg-view
+printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><view id="detail" viewBox="10 0 10 10"/><rect width="10" height="10" fill="#c0392b"/><rect x="10" width="10" height="10" fill="#2f6f57"/></svg>\n' > "$RECORDS/svg-view/pages/figure.svg"
+printf '\n![図の右半分](figure.svg#detail)\n' >> "$RECORDS/svg-view/pages/01-書き出しの流れ.md"
+export_record svg-view
+if [ "$code" = 0 ] && grep -q 'src="data:image/svg+xml;base64,[A-Za-z0-9+/=]*#detail"' "$RECORDS/svg-view/handout.html"; then
+  pass "a drawing shown through one of its views is embedded with that view"
+else
+  fail "view of a drawing (exit $code): $(grep -o 'src="data:image/svg+xml;base64,[^"]*"' "$RECORDS/svg-view/handout.html" 2>/dev/null | tail -c 40) / $out"
+fi
+
 new_record metadata-key
 printf '%s' "$PNG_BASE64" | base64 -D > "$RECORDS/metadata-key/pages/shot.png"
 # A key in the picture's text after its image data, assembled at run time
