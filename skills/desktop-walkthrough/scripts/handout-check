@@ -519,6 +519,23 @@ else
   fail "key in a WOFF2 font's compressed tables (exit $code): $(sed "s/$font_key/(the key)/g" <<< "$out")"
 fi
 
+# A Handout is one document, and an id names a part of the whole document: two pages whose drawings
+# both call their gradient paint0 each keep their own, under a name of that page
+new_record same-ids
+for page in "$RECORDS/same-ids/pages/"0[12]-*.md; do
+  printf '\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10" width="200"><defs><linearGradient id="paint0"><stop offset="0" stop-color="#5ccc9e"/><stop offset="1" stop-color="#2f6f57"/></linearGradient></defs><rect width="20" height="10" fill="url(#paint0)"/></svg>\n' >> "$page"
+done
+export_record same-ids
+if [ "$code" = 0 ] && grep -q '<linearGradient id="p1-s1-paint0">' "$RECORDS/same-ids/handout.html" \
+  && grep -q 'fill="url(#p1-s1-paint0)"' "$RECORDS/same-ids/handout.html" \
+  && grep -q '<linearGradient id="p2-s1-paint0">' "$RECORDS/same-ids/handout.html" \
+  && grep -q 'fill="url(#p2-s1-paint0)"' "$RECORDS/same-ids/handout.html" \
+  && ! grep -q 'id="paint0"' "$RECORDS/same-ids/handout.html"; then
+  pass "drawings on two pages that share an id each keep their own gradient in the Handout"
+else
+  fail "drawings that share an id (exit $code): $(grep -o '[a-z-]*="[^"]*paint0[^"]*"' "$RECORDS/same-ids/handout.html" 2>/dev/null | sort -u | tr '\n' ' ') / $out"
+fi
+
 new_record metadata-key
 printf '%s' "$PNG_BASE64" | base64 -D > "$RECORDS/metadata-key/pages/shot.png"
 # A key in the picture's text after its image data, assembled at run time
