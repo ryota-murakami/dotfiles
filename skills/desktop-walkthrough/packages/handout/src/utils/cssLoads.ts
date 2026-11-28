@@ -1,7 +1,9 @@
 /**
  * What some CSS loads: the target of each `url(…)`, the strings of `image-set(…)`, and `@import`'s
  * string, quotes trimmed, without the tabs and line feeds a URL drops. A reference within the
- * document (`url(#arrow)`, how a diagram points at its own markers and gradients) loads nothing.
+ * document (`url(#arrow)`, how a diagram points at its own markers and gradients) loads nothing, and
+ * neither does the format an image-set names for a picture (`type("image/png")`). Data written where
+ * a format's name goes is still told: a reader of this list checks data wherever it stands.
  *
  * Why it exists: a Handout carries only what was checked, so every reader of CSS has to find what a
  * browser would load, however it is spelled (`u\\72l(` is `url(`). Called by
@@ -17,6 +19,7 @@
  *
  * @example
  * cssLoads('fill: url(#gradient); background: image-set("bg.png" 1x)') // ['bg.png']
+ * cssLoads('background: image-set("bg.avif" type("image/avif"))')     // ['bg.avif']
  * cssLoads('@import "theme.css";')                                     // ['theme.css']
  * cssLoads('background: url("im\\a age.png")')                         // ['image.png']
  */
@@ -25,9 +28,10 @@ export function cssLoads(written: string): string[] {
   const urls: string[] = []
   const sets: string[] = []
   const imports: string[] = []
-  // Whether each function or parenthesis still open is an image-set: its strings load, also the ones
-  // inside a function of its own (an option before a picture may be one, like a gradient)
-  const open: boolean[] = []
+  // What each function or parenthesis still open is. The strings of an image-set load, also the ones
+  // inside a function of its own (an option before a picture may be one, like a gradient); the string
+  // of a type() is the name of a format (`type("image/png")`), which loads nothing, unless it is data
+  const open: OpenGroup[] = []
   tokens.forEach((token, position) => {
     const next = tokens[position + 1]
     switch (token.kind) {
@@ -37,16 +41,17 @@ export function cssLoads(written: string): string[] {
       case 'function':
         // url("…"): the string right after it is the target
         if (token.name === 'url' && next?.kind === 'string') urls.push(next.value)
-        open.push(token.name.endsWith('image-set'))
+        open.push(token.name.endsWith('image-set') ? 'image-set' : token.name === 'type' ? 'type' : 'other')
         break
       case 'open':
-        open.push(false)
+        open.push('other')
         break
       case 'close':
         open.pop()
         break
       case 'string':
-        if (open.includes(true)) sets.push(token.value)
+        if (open.includes('image-set') && (open.at(-1) !== 'type' || isData(token.value)))
+          sets.push(token.value)
         break
       case 'at':
         // @import's string may follow at once or after comments, which are no tokens
@@ -56,13 +61,50 @@ export function cssLoads(written: string): string[] {
         break
     }
   })
-  // As the browser's URL parser reads a target: the control characters and spaces around it go
-  // (U+0000 to U+0020, not a no-break space, which stays part of the address), then the tabs and line
-  // feeds inside it. `im\a age.png` loads image.png, and `\a #arrow` is the marker #arrow
   return [...urls, ...sets, ...imports]
-    .map((target) => withoutEdgeControls(target).replace(/[\t\n\r]/g, ''))
+    .map(asUrlReaderTakesIt)
     .filter((target) => target !== '' && !target.startsWith('#'))
 }
+
+/**
+ * A target as the browser's URL parser reads it: the control characters and spaces around it go
+ * (U+0000 to U+0020, not a no-break space, which stays part of the address), then the tabs and line
+ * feeds inside it. `im\a age.png` loads image.png, `\a #arrow` is the marker #arrow, and
+ * `da\9 ta:image/png;base64,…` is data. Called by {@link cssLoads} for every target it tells, and
+ * by {@link isData} before it judges one.
+ *
+ * @param target - A target as CSS holds it, its escapes decoded.
+ * @returns The address the browser would load.
+ *
+ * @example
+ * asUrlReaderTakesIt(' im\nage.png ') // 'image.png'
+ */
+function asUrlReaderTakesIt(target: string): string {
+  return withoutEdgeControls(target).replace(/[\t\n\r]/g, '')
+}
+
+/**
+ * Whether a string of CSS is data written into the document: a `data:` URI as a URL reader takes it
+ * ({@link asUrlReaderTakesIt}), so one spelled with a tab or a line feed inside (`da\9 ta:`) is data
+ * too. Called by {@link cssLoads} for the string of a `type(…)`.
+ *
+ * @param target - A string as CSS holds it.
+ * @returns Whether it is data rather than a format's name.
+ *
+ * @example
+ * isData(' data:image/png;base64,iVBOR')   // true
+ * isData('da\tta:image/png;base64,iVBOR') // true
+ * isData('image/png')                      // false
+ */
+function isData(target: string): boolean {
+  return /^data:/i.test(asUrlReaderTakesIt(target))
+}
+
+/**
+ * What a function or a parenthesis that {@link cssLoads} is inside of is: an `image-set(…)`, whose
+ * strings name pictures; a `type(…)`, whose string names a format; or anything else.
+ */
+type OpenGroup = 'image-set' | 'type' | 'other'
 
 /**
  * A URL without the control characters and spaces around it (U+0000 to U+0020), which a browser's URL
