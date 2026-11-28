@@ -647,9 +647,15 @@ record_page() {
     [ "${#number}" -le 9 ] && [ "$((10#$number))" = "$n" ] || continue
     # The permission bits the page had, for the file that takes its place: the tightest of them when
     # the number had more than one file
-    if earlier=$(/usr/bin/stat -f %Lp "$old" 2>/dev/null); then
-      if [ -n "$mode" ]; then mode=$(printf '%o' $((8#$mode & 8#$earlier))); else mode="$earlier"; fi
+    if ! earlier=$(/usr/bin/stat -f %Lp "$old" 2>/dev/null); then
+      # Bits that cannot be read are no reason to give the usual ones: the page may be private
+      record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
+      rm -f "$part" "$sections.part.$$"
+      release_lock 8
+      echo "dw: page $n: the permissions of its earlier file $(basename "$old") could not be read: the record was left as it was" >&2
+      return 1
     fi
+    if [ -n "$mode" ]; then mode=$(printf '%o' $((8#$mode & 8#$earlier))); else mode="$earlier"; fi
     # A short name, whatever the length of the file's own (a long title nears the 255-byte limit)
     if ! mv "$old" "$dir/pages/.$nn.aside.$$.${#aside[@]}" 2>/dev/null; then
       record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}

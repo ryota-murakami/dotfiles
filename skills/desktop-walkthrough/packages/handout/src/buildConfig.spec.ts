@@ -1,5 +1,9 @@
 // The config reads files beside itself: it runs under Node, as vite runs it, not in a page
 // @vitest-environment node
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { expect, test } from 'vitest'
 
 import { controllerSourceFor } from '../vite.config'
@@ -27,9 +31,15 @@ test('the specs run without the controller: it is only what a build embeds', () 
 })
 
 test('a build carries the controller that was built', () => {
+  // Arrange: a controller written for this spec, so it needs no build to have run
+  const folder = mkdtempSync(join(tmpdir(), 'dw-controller-'))
+  const built = join(folder, 'controller.js')
+  writeFileSync(built, '(function () { /* the controller */ })()')
+
   // Act
-  const source = controllerSourceFor('build')
+  const source = controllerSourceFor('build', built)
+  rmSync(folder, { recursive: true })
 
   // Assert
-  expect(source.length).toBeGreaterThan(1_000)
+  expect(source).toBe('(function () { /* the controller */ })()')
 })
