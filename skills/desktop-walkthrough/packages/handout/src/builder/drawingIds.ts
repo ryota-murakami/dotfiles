@@ -12,8 +12,8 @@ const ID_LIST_ATTRIBUTES: ReadonlySet<string> = new Set([
   'aria-flowto',
 ])
 
-/** A reference to a part of the document in CSS: `url(#id)`, with or without quotes. */
-const URL_REFERENCE = /url\(\s*(["']?)#([^"')\s]+)\1\s*\)/g
+/** A reference to a part of the document in CSS: `url(#id)`, with or without quotes, in any case (`URL(#id)`). */
+const URL_REFERENCE = /url\(\s*(["']?)#([^"')\s]+)\1\s*\)/gi
 
 /**
  * Give every id inside an SVG a page wrote a name of its own in the Handout (`p<page>-s<drawing>-<id>`),
@@ -46,7 +46,8 @@ export function ownDrawingIds(page: HandoutPage, html: string): string {
   if (drawings.length === 0) return html
   drawings.forEach((drawing, index) => {
     const prefix = `p${page.n}-s${index + 1}-`
-    const parts = Array.from(drawing.querySelectorAll('[id]'))
+    // An empty id names nothing, and `href="#"` (the top of the page) must not come to point at it
+    const parts = Array.from(drawing.querySelectorAll('[id]')).filter((part) => part.id !== '')
     const renamed = new Map(parts.map((part) => [part.id, `${prefix}${part.id}`]))
     if (renamed.size === 0) return
     for (const part of parts) part.id = renamed.get(part.id) ?? part.id
@@ -88,7 +89,7 @@ function renameReferences(element: Element, renamed: ReadonlyMap<string, string>
     }
     // A paint server, a clip, a mask, a marker or a filter of the drawing: `url(#paint0)`, in a
     // presentation attribute or in a style
-    if (value.includes('url(')) {
+    if (/url\(/i.test(value)) {
       attribute.value = value.replace(URL_REFERENCE, (whole, _quote, id: string) => {
         const own = renamed.get(id)
         return own === undefined ? whole : `url(#${own})`
