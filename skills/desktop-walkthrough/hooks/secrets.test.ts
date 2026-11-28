@@ -293,6 +293,21 @@ test('a short Basic credential of letters alone is found and masked when it deco
   expect(shown).toBe('> Authorization: Basic •••\n> Accept: */*\nSee Authorization: Basic AuthData in the manual.')
 })
 
+test('a Basic credential without a user name, a token after a colon, is found and masked like one with both', () => {
+  // Arrange: base64 of `:iabga` is letters alone, as a token is sent where there is no user name
+  const credential = btoa(':iabga')
+  const trace = `> Authorization: Basic ${credential}\n> Accept: */*`
+
+  // Act
+  const findings = findSecrets(trace)
+  const shown = maskSecrets(trace)
+
+  // Assert
+  expect(credential).toBe('OmlhYmdh')
+  expect(findings).toEqual([{ pattern: 'authorization-header', index: 2, line: 1 }])
+  expect(shown).toBe('> Authorization: Basic •••\n> Accept: */*')
+})
+
 test('the full stop that ends a sentence after a long credential stays readable', () => {
   // Arrange
   const token = ['abc123', 'x'.repeat(20), 'z9'].join('')

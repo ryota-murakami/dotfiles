@@ -77,20 +77,23 @@ const BASIC_CREDENTIAL =
 
 /**
  * Whether the credential of an `Authorization: Basic` header is base64 of `user:password`: printable
- * characters with a colon among them. A credential of letters alone that does not look encoded
- * (`YjphYmdh`) is one all the same, and a word of prose (`auth`, `AuthData`) decodes to no such pair.
- * Called for the shape `authorization-header` that goes by what the credential decodes to.
+ * characters with a colon among them. Either side of the colon may be empty: a token is sent as
+ * `:token` or as `token:` where there is no user name or no password. A credential of letters alone
+ * that does not look encoded (`YjphYmdh`) is one all the same, and a word of prose (`auth`,
+ * `AuthData`) decodes to no such pair. Called for the shape `authorization-header` that goes by what
+ * the credential decodes to.
  *
  * @param credential - The header's credential: whole groups of four base64 characters, padded or not.
  * @returns Whether it decodes to a user name, a colon and a password.
  *
  * @example
  * decodesToUserAndPassword('YjphYmdh') // true: `b:abga`
+ * decodesToUserAndPassword('OmlhYmdh') // true: `:iabga`, no user name
  * decodesToUserAndPassword('AuthData') // false
  */
 function decodesToUserAndPassword(credential: string): boolean {
   try {
-    return /^[\x20-\x7e]+:[\x20-\x7e]*$/.test(atob(credential))
+    return /^[\x20-\x7e]*:[\x20-\x7e]*$/.test(atob(credential))
   } catch {
     return false
   }
