@@ -320,6 +320,24 @@ test('the full stop that ends a sentence after a long credential stays readable'
   expect(shown).toBe('Send it as Bearer •••. Or as Authorization: Basic •••.')
 })
 
+test('a credential of fifteen characters that ends a sentence is still found and masked, and its full stop stays readable', () => {
+  // Arrange: the sixteen characters a credential needs are counted with the full stop, as before
+  const token = ['abc123', 'x'.repeat(7), 'z9'].join('')
+  const text = `Send it as Bearer ${token}. Or as Authorization: Basic ${token}.`
+
+  // Act
+  const findings = findSecrets(text)
+  const shown = maskSecrets(text)
+
+  // Assert
+  expect(token).toHaveLength(15)
+  expect(findings).toEqual([
+    { pattern: 'authorization-header', index: 11, line: 1 },
+    { pattern: 'authorization-header', index: 41, line: 1 },
+  ])
+  expect(shown).toBe('Send it as Bearer •••. Or as Authorization: Basic •••.')
+})
+
 test('a prefixed key is masked wherever its first digit comes, and a run of letters and dashes after the prefix stays readable', () => {
   // Arrange: a digit after 5000 letters (the look for one used to stop after 256), and a run without any
   const lateDigitKey = ['sk-', 'a'.repeat(5000), '7', 'b'.repeat(20)].join('')
