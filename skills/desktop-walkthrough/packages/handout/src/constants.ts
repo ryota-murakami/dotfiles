@@ -154,3 +154,29 @@ export const CSS_ATTRIBUTES: ReadonlySet<string> = new Set([
   'marker-end',
   'cursor',
 ])
+
+/** How a WOFF font starts (`wOFF`) and how long its header is: its table directory follows. */
+export const WOFF_SIGNATURE = 0x774f4646
+export const WOFF_HEADER_BYTES = 44
+
+/** How long one entry of a WOFF font's table directory is: tag, offset, stored length, real length, checksum. */
+export const WOFF_DIRECTORY_ENTRY_BYTES = 20
+
+/** How a WOFF2 font starts (`wOF2`) and how long its header is: its table directory follows. */
+export const WOFF2_SIGNATURE = 0x774f4632
+export const WOFF2_HEADER_BYTES = 48
+
+/** The flavor of a WOFF2 font that holds a collection (`ttcf`): a collection directory follows its tables'. */
+export const WOFF2_COLLECTION_FLAVOR = 0x74746366
+
+/** In a WOFF2 table directory: the tag number that says a tag of its own follows, and the two tables (glyf, loca) stored transformed at version 0. */
+export const WOFF2_OWN_TAG = 63
+export const WOFF2_GLYF_TAG = 10
+export const WOFF2_LOCA_TAG = 11
+
+/** The names glyf and loca as the four bytes of a tag written out in full (a WOFF2 table may name itself so). */
+export const WOFF2_GLYF_NAME = 0x676c7966
+export const WOFF2_LOCA_NAME = 0x6c6f6361
+
+/** The most bytes a WOFF2 length (UIntBase128) takes. */
+export const WOFF2_BASE128_BYTES = 5

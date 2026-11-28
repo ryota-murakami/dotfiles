@@ -1,8 +1,9 @@
-import { deflateSync } from 'node:zlib'
+import { brotliCompressSync, deflateSync } from 'node:zlib'
 
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import type { HostReply, HostRequest } from '../contract'
+import { woff, woff2 } from './fixtures/fonts'
 import type { HostPort } from './host'
 import { createImageLedger, embedImages } from './images'
 
@@ -17,6 +18,10 @@ function hostWithFiles(files: Record<string, string>): HostPort & { asked: strin
   }
   return Object.assign(host, { asked })
 }
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 const page = (markdown: string) => ({
   n: 3,
@@ -1100,8 +1105,16 @@ test('a screenshot an SVG carries under another type’s name is checked by its 
 })
 
 test('a font an SVG carries for its text does not stop the export, and is no picture to look at', async () => {
-  // Arrange: how a WOFF2 font starts
-  const font = bytesToBase64(new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01, 0x00, 0x00]))
+  // Arrange: a WOFF2 font whose one table holds a family name
+  const font = bytesToBase64(
+    woff2({
+      flavor: 0x00010000,
+      tableCount: 1,
+      directory: [5, 0x20],
+      stream: brotliCompressSync(new TextEncoder().encode('Hand Regular')),
+      metadata: new Uint8Array(),
+    }),
+  )
   const svg = `<svg xmlns="http://www.w3.org/2000/svg"><style>@font-face { font-family: Hand; src: url(data:font/woff2;base64,${font}) }</style><text font-family="Hand">図</text></svg>`
   const host = hostWithFiles({ '/r/pages/lettered.svg': toBase64(svg) })
   const ledger = createImageLedger()
@@ -1388,6 +1401,225 @@ test('a screenshot an SVG carries where no style is read (an aria-label) is stil
     [
       'HANDOUT_SECRET',
       'page 3:1: the image labelled-data.svg carries a picture that carries a secret shape (aws-access-key-id) in its metadata; save the picture again without it',
+    ],
+  ])
+})
+
+/** An SVG that carries PICTURE (a PNG's bytes) as the data of an <image>. */
+function svgCarrying(picture: Uint8Array): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,${bytesToBase64(picture)}" width="10" height="10"/></svg>`
+}
+
+test('a cut-off picture an SVG carries stops the export: the drawing would show with a hole where it is', async () => {
+  // Arrange: the browser decodes the whole picture and refuses the one cut after 20 bytes
+  const whole = pngWith([['tEXt', new TextEncoder().encode('Comment\0whole')]])
+  const cutOff = whole.slice(0, 20)
+  const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(function (
+    this: HTMLImageElement,
+  ) {
+    return this.src === `data:image/png;base64,${bytesToBase64(cutOff)}`
+      ? Promise.reject(new Error('EncodingError'))
+      : Promise.resolve()
+  })
+  const host = hostWithFiles({
+    '/r/pages/whole.svg': toBase64(svgCarrying(whole)),
+    '/r/pages/cut.svg': toBase64(svgCarrying(cutOff)),
+  })
+  const html = '<p><img src="whole.svg"><img src="cut.svg"></p>'
+
+  // Act
+  const result = await embedImages(
+    page('![一](whole.svg)\n![二](cut.svg)\n'),
+    html,
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message])).toEqual([
+    [
+      'HANDOUT_IMAGE',
+      'page 3:2: the image cut.svg carries a picture that the browser cannot decode (it is cut off or damaged): save that picture again and put it back into the SVG',
+    ],
+  ])
+  expect(decode).toHaveBeenCalledTimes(2)
+})
+
+test('a picture a page shows is not decoded while it is checked: the finished Handout decodes it where it is shown', async () => {
+  // Arrange
+  const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue()
+  const host = hostWithFiles({ '/r/pages/shot.png': bytesToBase64(pngWith([])) })
+
+  // Act
+  const result = await embedImages(
+    page('![画面](shot.png)\n'),
+    '<p><img src="shot.png"></p>',
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics).toEqual([])
+  expect(decode).not.toHaveBeenCalled()
+})
+
+/** An SVG whose text is set in FONT, carried as data under the type DECLARED. */
+function svgLetteredIn(font: Uint8Array, declared: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg"><style>@font-face { font-family: Hand; src: url(data:${declared};base64,${bytesToBase64(font)}) }</style><text font-family="Hand">図</text></svg>`
+}
+
+test('a key in a table or the metadata a WOFF font stores compressed stops the export: it is inflated and read', async () => {
+  // Arrange
+  const text = new TextEncoder().encode(`Copyright ${ACCESS_KEY_ID} `.repeat(4))
+  const inTable = woff(deflateSync(text), text.length, new Uint8Array())
+  const plainTable = new TextEncoder().encode('Hand Regular')
+  const inMetadata = woff(plainTable, plainTable.length, deflateSync(text))
+  const host = hostWithFiles({
+    '/r/pages/table.svg': toBase64(svgLetteredIn(inTable, 'font/woff')),
+    '/r/pages/metadata.svg': toBase64(svgLetteredIn(inMetadata, 'font/woff')),
+  })
+  const html = '<p><img src="table.svg"><img src="metadata.svg"></p>'
+
+  // Act
+  const result = await embedImages(
+    page('![一](table.svg)\n![二](metadata.svg)\n'),
+    html,
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message])).toEqual([
+    [
+      'HANDOUT_SECRET',
+      'page 3:1: the image table.svg carries a secret shape (aws-access-key-id) in a font it carries; save the picture again without it',
+    ],
+    [
+      'HANDOUT_SECRET',
+      'page 3:2: the image metadata.svg carries a secret shape (aws-access-key-id) in a font it carries; save the picture again without it',
+    ],
+  ])
+})
+
+test('a key in the tables a WOFF2 font compresses stops the export: the stream is inflated and read', async () => {
+  // Arrange
+  const font = woff2({
+    flavor: 0x00010000,
+    tableCount: 1,
+    directory: [5, 0x20],
+    stream: brotliCompressSync(new TextEncoder().encode(`Copyright ${ACCESS_KEY_ID} `)),
+    metadata: new Uint8Array(),
+  })
+  const host = hostWithFiles({ '/r/pages/lettered.svg': toBase64(svgLetteredIn(font, 'font/woff2')) })
+
+  // Act
+  const result = await embedImages(
+    page('![図](lettered.svg)\n'),
+    '<p><img src="lettered.svg"></p>',
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message])).toEqual([
+    [
+      'HANDOUT_SECRET',
+      'page 3:1: the image lettered.svg carries a secret shape (aws-access-key-id) in a font it carries; save the picture again without it',
+    ],
+  ])
+})
+
+test('fonts one drawing carries that inflate past 20 MB together stop the export, however small each one is', async () => {
+  // Arrange: two fonts of a few kilobytes, each with one table that inflates to 12 MB
+  const firstTable = new Uint8Array(12 * 1024 * 1024)
+  const secondTable = new Uint8Array(12 * 1024 * 1024 + 1)
+  const first = bytesToBase64(woff(deflateSync(firstTable), firstTable.length, new Uint8Array()))
+  const second = bytesToBase64(woff(deflateSync(secondTable), secondTable.length, new Uint8Array()))
+  const drawing = `<svg xmlns="http://www.w3.org/2000/svg"><style>@font-face { font-family: Hand; src: url(data:font/woff;base64,${first}) } @font-face { font-family: Brush; src: url(data:font/woff;base64,${second}) }</style><text font-family="Hand">図</text></svg>`
+  const host = hostWithFiles({ '/r/pages/lettered.svg': toBase64(drawing) })
+
+  // Act
+  const result = await embedImages(
+    page('![図](lettered.svg)\n'),
+    '<p><img src="lettered.svg"></p>',
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+    'page 3:1: the image lettered.svg carries a font whose compressed text cannot be checked for secrets (too-large): carry the font as OTF or TTF, or leave it out',
+  ])
+})
+
+test('a picture inside a drawing inflates within the drawing’s limit: with the drawing’s font past 20 MB, the export stops', async () => {
+  // Arrange: a font whose table inflates to 12 MB, and a PNG whose compressed text inflates to 12 MB
+  const table = new Uint8Array(12 * 1024 * 1024)
+  const font = bytesToBase64(woff(deflateSync(table), table.length, new Uint8Array()))
+  const comment = new Uint8Array([
+    ...new TextEncoder().encode('Comment'),
+    0,
+    0,
+    ...deflateSync(new Uint8Array(12 * 1024 * 1024)),
+  ])
+  const picture = bytesToBase64(pngWith([['zTXt', comment]]))
+  const drawing = `<svg xmlns="http://www.w3.org/2000/svg"><style>@font-face { font-family: Hand; src: url(data:font/woff;base64,${font}) }</style><image href="data:image/png;base64,${picture}"/></svg>`
+  const host = hostWithFiles({ '/r/pages/nested.svg': toBase64(drawing) })
+
+  // Act
+  const result = await embedImages(
+    page('![図](nested.svg)\n'),
+    '<p><img src="nested.svg"></p>',
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+    'page 3:1: the image nested.svg carries a picture that carries compressed text that cannot be checked for secrets (too-large); save the picture again without its metadata',
+  ])
+})
+
+test('a font whose compressed parts cannot be found or inflated stops the export: its text could not be checked', async () => {
+  // Arrange: a WOFF2 cut after its signature, and one whose stream is no Brotli data
+  const cutOff = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01, 0x00, 0x00])
+  const broken = woff2({
+    flavor: 0x00010000,
+    tableCount: 1,
+    directory: [5, 0x20],
+    stream: new Uint8Array([0xff, 0xff, 0xff, 0xff]),
+    metadata: new Uint8Array(),
+  })
+  const host = hostWithFiles({
+    '/r/pages/cut.svg': toBase64(svgLetteredIn(cutOff, 'font/woff2')),
+    '/r/pages/broken.svg': toBase64(svgLetteredIn(broken, 'font/woff2')),
+  })
+  const html = '<p><img src="cut.svg"><img src="broken.svg"></p>'
+
+  // Act
+  const result = await embedImages(
+    page('![一](cut.svg)\n![二](broken.svg)\n'),
+    html,
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message])).toEqual([
+    [
+      'HANDOUT_IMAGE',
+      'page 3:1: the image cut.svg carries a font that is cut off or not laid out as a WOFF font, so its text cannot be checked for secrets: carry the font as OTF or TTF, or leave it out',
+    ],
+    [
+      'HANDOUT_IMAGE',
+      'page 3:2: the image broken.svg carries a font whose compressed text cannot be checked for secrets (broken): carry the font as OTF or TTF, or leave it out',
     ],
   ])
 })
