@@ -367,6 +367,17 @@ function tooLarge(): EmbedFailure {
 }
 
 /**
+ * How much the builder has inflated to check one picture a page names, with all that picture carries:
+ * its own compressed text, and that of every font and picture inside it. One count for them all, kept
+ * within {@link IMAGE_LIMIT_BYTES}: a drawing can carry any number of small fonts and pictures that
+ * each inflate to megabytes.
+ */
+interface InflateBudget {
+  /** Bytes inflated so far. */
+  inflatedBytes: number
+}
+
+/**
  * Whether some bytes may go into a Handout as an image: what image they are, or why not. What an SVG
  * carries as data is told by its bytes, whatever type its URI declares: a font is carried as it is,
  * and anything else has to be a picture, checked the same way one level deeper. Whether a picture
@@ -377,6 +388,8 @@ function tooLarge(): EmbedFailure {
  *
  * @param bytes - A file's contents, or the data written into a page.
  * @param depth - How deep inside other pictures these bytes sit (0 for the picture a page names).
+ * @param budget - What the picture a page names has made the builder inflate so far; a picture inside
+ *   it draws from the same one, so the count starts once, with the picture a page names.
  * @returns
  * - `{ ok: true, mime, rasters }` for png, jpeg, gif, webp, avif and svg that carry no secret shape;
  *   `rasters` counts the raster pictures among them (an SVG's nested screenshots included)
@@ -390,6 +403,7 @@ function tooLarge(): EmbedFailure {
 async function inspectImage(
   bytes: Uint8Array,
   depth = 0,
+  budget: InflateBudget = { inflatedBytes: 0 },
 ): Promise<{ ok: true; mime: ImageMime; rasters: number } | { ok: false; failure: EmbedFailure }> {
   const mime = sniffImage(bytes)
   if (mime === null) {
@@ -465,8 +479,9 @@ async function inspectImage(
         const inFont = metadataSecretShape(data.bytes)
         if (inFont) return secretIn(inFont, METADATA_ADVICE, ' in a font it carries')
         // ...or compressed (the tables and the metadata of a WOFF, the one stream of a WOFF2): each
-        // part is inflated, all of them within one limit, and read the same way. A font whose
-        // compressed parts cannot be found or inflated is not carried: its text could not be checked
+        // part is inflated and read the same way, within the one limit of all this picture inflates
+        // (a drawing can carry hundreds of small fonts). A font whose compressed parts cannot be
+        // found or inflated is not carried: its text could not be checked
         const compressed = fontCompressedParts(data.bytes)
         if (!compressed.ok) {
           return {
@@ -477,11 +492,10 @@ async function inspectImage(
             },
           }
         }
-        let inflatedFontBytes = 0
         for (const part of compressed.parts) {
           const inflated = await inflateLimited(
             part.bytes,
-            IMAGE_LIMIT_BYTES - inflatedFontBytes,
+            IMAGE_LIMIT_BYTES - budget.inflatedBytes,
             part.format,
           )
           if (!inflated.ok) {
@@ -493,7 +507,7 @@ async function inspectImage(
               },
             }
           }
-          inflatedFontBytes += inflated.bytes.length
+          budget.inflatedBytes += inflated.bytes.length
           const inFontPart = metadataSecretShape(inflated.bytes)
           if (inFontPart) return secretIn(inFontPart, METADATA_ADVICE, ' in a font it carries')
         }
@@ -514,7 +528,7 @@ async function inspectImage(
       if (depth >= NESTED_PICTURE_DEPTH) {
         return { ok: false, failure: { code: 'HANDOUT_IMAGE', reason: 'nests pictures too deeply to check' } }
       }
-      const inspected = await inspectImage(data.bytes, depth + 1)
+      const inspected = await inspectImage(data.bytes, depth + 1, budget)
       if (!inspected.ok) {
         return {
           ok: false,
@@ -537,10 +551,10 @@ async function inspectImage(
     if (partSecret) return secretIn(partSecret, METADATA_ADVICE, ' in its metadata')
   }
   if (mime === 'image/png') {
-    // ...or compressed: each such text is inflated (all of them within one limit) and read the same way
-    let inflatedBytes = 0
+    // ...or compressed: each such text is inflated and read the same way, within the one limit of all
+    // the picture a page names inflates (this picture may be one of many inside a drawing)
     for (const compressed of pngCompressedTexts(bytes)) {
-      const inflated = await inflateLimited(compressed, IMAGE_LIMIT_BYTES - inflatedBytes)
+      const inflated = await inflateLimited(compressed, IMAGE_LIMIT_BYTES - budget.inflatedBytes)
       if (!inflated.ok) {
         return {
           ok: false,
@@ -550,7 +564,7 @@ async function inspectImage(
           },
         }
       }
-      inflatedBytes += inflated.bytes.length
+      budget.inflatedBytes += inflated.bytes.length
       const compressedSecret = metadataSecretShape(inflated.bytes)
       if (compressedSecret) return secretIn(compressedSecret, METADATA_ADVICE, ' in its metadata')
     }
