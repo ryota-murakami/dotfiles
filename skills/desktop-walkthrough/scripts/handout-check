@@ -536,6 +536,18 @@ else
   fail "drawings that share an id (exit $code): $(grep -o '[a-z-]*="[^"]*paint0[^"]*"' "$RECORDS/same-ids/handout.html" 2>/dev/null | sort -u | tr '\n' ' ') / $out"
 fi
 
+# A drawing shown through one of its views (figure.svg#detail) shows that view in the Handout too: the
+# fragment goes after the data the drawing is embedded as, and the finished file decodes it
+new_record svg-view
+printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><view id="detail" viewBox="10 0 10 10"/><rect width="10" height="10" fill="#c0392b"/><rect x="10" width="10" height="10" fill="#2f6f57"/></svg>\n' > "$RECORDS/svg-view/pages/figure.svg"
+printf '\n![図の右半分](figure.svg#detail)\n' >> "$RECORDS/svg-view/pages/01-書き出しの流れ.md"
+export_record svg-view
+if [ "$code" = 0 ] && grep -q 'src="data:image/svg+xml;base64,[A-Za-z0-9+/=]*#detail"' "$RECORDS/svg-view/handout.html"; then
+  pass "a drawing shown through one of its views is embedded with that view"
+else
+  fail "view of a drawing (exit $code): $(grep -o 'src="data:image/svg+xml;base64,[^"]*"' "$RECORDS/svg-view/handout.html" 2>/dev/null | tail -c 40) / $out"
+fi
+
 new_record metadata-key
 printf '%s' "$PNG_BASE64" | base64 -D > "$RECORDS/metadata-key/pages/shot.png"
 # A key in the picture's text after its image data, assembled at run time
