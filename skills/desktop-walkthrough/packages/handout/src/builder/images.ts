@@ -18,6 +18,7 @@ import { decodesAsPicture } from '../utils/decodesAsPicture'
 import { decodeXmlEntities } from '../utils/decodeXmlEntities'
 import { encodeBase64 } from '../utils/encodeBase64'
 import { excerpt } from '../utils/excerpt'
+import { fontCompressedParts } from '../utils/fontCompressedParts'
 import { inflateLimited } from '../utils/inflateLimited'
 import { isFont } from '../utils/isFont'
 import { gifExtensionTexts } from '../utils/gifExtensionTexts'
@@ -460,10 +461,42 @@ async function inspectImage(
         }
       if (isFont(data.bytes)) {
         // A font is no picture, but its names (family, copyright, a vendor's address) are text stored
-        // as ASCII or UTF-16 like a picture's metadata: read the same way. Tables a WOFF2 compresses
-        // stay unread
+        // as ASCII or UTF-16 like a picture's metadata: read the same way
         const inFont = metadataSecretShape(data.bytes)
         if (inFont) return secretIn(inFont, METADATA_ADVICE, ' in a font it carries')
+        // ...or compressed (the tables and the metadata of a WOFF, the one stream of a WOFF2): each
+        // part is inflated, all of them within one limit, and read the same way. A font whose
+        // compressed parts cannot be found or inflated is not carried: its text could not be checked
+        const compressed = fontCompressedParts(data.bytes)
+        if (!compressed.ok) {
+          return {
+            ok: false,
+            failure: {
+              code: 'HANDOUT_IMAGE',
+              reason: `carries a font that ${compressed.reason}, so its text cannot be checked for secrets: carry the font as OTF or TTF, or leave it out`,
+            },
+          }
+        }
+        let inflatedFontBytes = 0
+        for (const part of compressed.parts) {
+          const inflated = await inflateLimited(
+            part.bytes,
+            IMAGE_LIMIT_BYTES - inflatedFontBytes,
+            part.format,
+          )
+          if (!inflated.ok) {
+            return {
+              ok: false,
+              failure: {
+                code: 'HANDOUT_IMAGE',
+                reason: `carries a font whose compressed text cannot be checked for secrets (${inflated.reason}): carry the font as OTF or TTF, or leave it out`,
+              },
+            }
+          }
+          inflatedFontBytes += inflated.bytes.length
+          const inFontPart = metadataSecretShape(inflated.bytes)
+          if (inFontPart) return secretIn(inFontPart, METADATA_ADVICE, ' in a font it carries')
+        }
         continue
       }
       // A style sheet imported as data could load pictures of its own, and other data is read by
