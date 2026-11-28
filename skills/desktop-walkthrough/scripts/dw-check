@@ -69,6 +69,61 @@ swapped_in_after_the_look() {
   "$@"
 }
 
+# The pointer to the running walkthrough's record moved to $DW_CHECK_OTHER while dw record looks at
+# its own record (a dw start in another terminal). Then "$@"
+pointer_moves_meanwhile() {
+  eval "$(declare -f record_has_page | sed '1s/^record_has_page/dw_record_has_page/')"
+  record_has_page() { printf '%s' "$DW_CHECK_OTHER" > "$DW_HOME/record_dir"; dw_record_has_page "$@"; }
+  "$@"
+}
+
+# The pointer moved to $DW_CHECK_OTHER while dw explain waits for its turn at the panel: after its
+# first look at the record, before it holds the explainer's lock (the gate runs in between). Then "$@"
+pointer_moves_at_the_gate() {
+  gate() { printf '%s' "$DW_CHECK_OTHER" > "$DW_HOME/record_dir"; }
+  "$@"
+}
+
+# The pointer moved to $DW_CHECK_OTHER once dw explain has built its page, before the page is saved
+# in the record. Then "$@"
+pointer_moves_once_built() {
+  eval "$(declare -f explain_build | sed '1s/^explain_build/dw_explain_build/')"
+  explain_build() {
+    dw_explain_build "$@" || return $?
+    printf '%s' "$DW_CHECK_OTHER" > "$DW_HOME/record_dir"
+  }
+  "$@"
+}
+
+# An editor saving page 1 while dw explain --clear archives the record. Its save lands right after
+# the clear copied the page to the archive ($DW_CHECK_SAVE_AT=copy), or right after the clear checked
+# that copy (check). With DW_CHECK_SECOND_SAVE set, the editor saves once more, as a new file under
+# the page's name, right after the clear took the page out of pages/. Then "$@"
+saved_during_clear() {
+  cp() {
+    command cp "$@" || return
+    # The archive copy of page 1: cp -p PAGE ARCHIVE/
+    if [ "$DW_CHECK_SAVE_AT" = copy ] && [ "${1:-}" = -p ] && [[ "${2:-}" == */pages/01-*.md ]] && [[ "${3:-}" == */cleared-*/ ]]; then
+      printf '後から保存した行\n' >> "$2"
+    fi
+  }
+  cmp() {
+    command cmp "$@" || return
+    # The check of that copy, which found it whole: cmp -s PAGE ARCHIVE/PAGE
+    if [ "$DW_CHECK_SAVE_AT" = check ] && [[ "${2:-}" == */pages/01-*.md ]] && [[ "${3:-}" == */cleared-*/01-*.md ]]; then
+      printf '後から保存した行\n' >> "$2"
+    fi
+  }
+  mv() {
+    command mv "$@" || return
+    # Page 1 taken out of pages/: mv PAGE pages/.1.clearing.PID (not the mv -n that puts it back)
+    if [ -n "${DW_CHECK_SECOND_SAVE:-}" ] && [[ "${1:-}" == */pages/01-*.md ]] && [[ "${2:-}" == */pages/.1.clearing.* ]]; then
+      printf '# さらに新しい保存\n' > "$1"
+    fi
+  }
+  "$@"
+}
+
 # mktemp as it is when no scratch file or folder can be made (a full disk): it fails and names none.
 # Then "$@"
 without_scratch() {
@@ -984,6 +1039,49 @@ else
 fi
 rm -rf "$DW_HOME/explain"
 
+# A page saved between its copy to the archive and the check of that copy stops the clear: the copy
+# is not the page any more, so nothing is removed and no archive is left
+dir=$(two_page_record saved-before-check)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+DW_CHECK_SAVE_AT=copy in_dw saved_during_clear record_clear
+if [ "$code" = 1 ] && grep -q 'page 1 could not be copied to the archive: nothing was removed' <<< "$out" \
+  && [ "$(cat "$dir/pages/01-一枚目.md")" = "$(printf '# 一枚目\n\n本文 1\n後から保存した行')" ] && [ -f "$dir/pages/02-二枚目.md" ] \
+  && [ -z "$(find "$dir/pages" -maxdepth 1 -type d -name 'cleared-*')" ] && [ "$(cat "$dir/pages/sections.tsv")" = "$(printf '1\t\n2\t')" ]; then
+  pass "a page saved between its copy to the archive and the check of the copy stops the clear: nothing is removed"
+else
+  fail "page saved before its archive copy was checked (exit $code: $out): pages [$(ls "$dir/pages" | tr '\n' ' ')]"
+fi
+# A page saved again after its copy was checked is never lost: the page as archived is in the
+# archive, the later save stays in pages/ with its row, and the clear says it did not finish
+dir=$(two_page_record saved-during-clear)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+DW_CHECK_SAVE_AT=check in_dw saved_during_clear record_clear
+archive=$(find "$dir/pages" -maxdepth 1 -type d -name 'cleared-*')
+if [ "$code" = 2 ] && grep -q 'page(s) 1 could not be removed from pages/, or were saved again meanwhile' <<< "$out" \
+  && [ "$(cat "$dir/pages/01-一枚目.md")" = "$(printf '# 一枚目\n\n本文 1\n後から保存した行')" ] \
+  && [ "$(cat "$archive/01-一枚目.md")" = "$(printf '# 一枚目\n\n本文 1')" ] \
+  && [ ! -e "$dir/pages/02-二枚目.md" ] && [ -f "$archive/02-二枚目.md" ] \
+  && [ "$(cat "$dir/pages/sections.tsv")" = "$(printf '1\t')" ]; then
+  pass "a page saved again while the clear archives it stays in pages/ with its row: the archive holds it as it was copied"
+else
+  fail "page saved during a clear (exit $code: $out): pages [$(ls "$dir/pages" | tr '\n' ' ')] archive [$(ls "$archive" 2>&1 | tr '\n' ' ')]"
+fi
+# Saved once more under the page's name after the clear took the page out: the newest save stays in
+# pages/, and the save before it goes into the archive beside the copy, so neither is lost
+dir=$(two_page_record saved-twice-during-clear)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+DW_CHECK_SAVE_AT=check DW_CHECK_SECOND_SAVE=1 in_dw saved_during_clear record_clear
+archive=$(find "$dir/pages" -maxdepth 1 -type d -name 'cleared-*')
+if [ "$code" = 2 ] && [ "$(cat "$dir/pages/01-一枚目.md")" = '# さらに新しい保存' ] \
+  && [ "$(cat "$archive/01-一枚目.md")" = "$(printf '# 一枚目\n\n本文 1')" ] \
+  && [ "$(cat "$archive/01-一枚目.saved-later.md")" = "$(printf '# 一枚目\n\n本文 1\n後から保存した行')" ] \
+  && [ -z "$(find "$dir/pages" -maxdepth 1 -name '.*.clearing.*')" ]; then
+  pass "a page saved twice while the clear archives it keeps every save: the newest in pages/, the one before it in the archive"
+else
+  fail "page saved twice during a clear (exit $code: $out): pages [$(ls -A "$dir/pages" | tr '\n' ' ')] archive [$(ls "$archive" 2>&1 | tr '\n' ' ')]"
+fi
+rm -f "$DW_HOME/record_dir"
+
 # A clear whose record cannot empty its sections.tsv (the file is locked) is a clear that did not
 # finish: dw says where the pages are, the panel is left as it was, and clearing again clears it
 dir=$(two_page_record locked-index)
@@ -1092,10 +1190,33 @@ DW_LOCK_WAIT=1 in_dw cmd_explain "$scratch/waiting.md" --title "it's"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 retry=$(sed -n 's/.*record it with: dw explain //p' <<< "$out")
 if [ "$code" = 1 ] && grep -q 'the record could not keep it' <<< "$out" \
-  && [ "$retry" = "'$DW_HOME/explain/pages/001.md' --page 1 --title 'it'\\''s'" ]; then
-  pass "a page the record cannot keep is said, with the command that records that page (its title kept)"
+  && [ "$retry" = "'$DW_HOME/explain/pages/001.md' --page 1 --record '$(basename "$dir")' --title 'it'\\''s'" ]; then
+  pass "a page the record cannot keep is said, with the command that records that page into that record (its title kept)"
 else
   fail "record failure after dw explain (exit $code: $out)"
+fi
+# The command is for that record: once another record is the one being recorded, it changes nothing
+# (it would save this page into the other record, or the other walkthrough's page of that number)
+mkdir -p "$RECORDS/took-over/pages"
+printf '%s' "$RECORDS/took-over" > "$DW_HOME/record_dir"
+before=$(ls "$dir/pages" | tr '\n' ' ')
+eval "in_dw cmd_explain $retry"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+if [ "$code" = 1 ] && grep -q 'which is not the one being recorded now' <<< "$out" && [ -z "$(ls "$RECORDS/took-over/pages")" ] \
+  && [ "$(ls "$dir/pages" | tr '\n' ' ')" = "$before" ]; then
+  pass "the retry for a record changes nothing once another record is the one being recorded"
+else
+  fail "retry after another record took over (exit $code: $out): took-over [$(ls "$RECORDS/took-over/pages" | tr '\n' ' ')]"
+fi
+# The same when the other record takes over after the command's first look, while it waits for its
+# turn at the panel: it looks again once it holds the explainer's lock, before anything changes
+eval "DW_CHECK_OTHER=\"\$RECORDS/took-over\" in_dw pointer_moves_at_the_gate cmd_explain $retry"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+if [ "$code" = 1 ] && grep -q 'which is not the one being recorded now' <<< "$out" && [ -z "$(ls "$RECORDS/took-over/pages")" ] \
+  && [ "$(ls "$dir/pages" | tr '\n' ' ')" = "$before" ] && [ "$(jq '.pages | length' "$DW_HOME/explain/index.json")" = 1 ]; then
+  pass "the retry for a record changes nothing when another record takes over while it waits for the panel"
+else
+  fail "retry while another record takes over (exit $code: $out): took-over [$(ls "$RECORDS/took-over/pages" | tr '\n' ' ')], pages [$(ls "$dir/pages" | tr '\n' ' ')]"
 fi
 # The command given records the page shown, without adding another to the panel
 eval "in_dw cmd_explain $retry"
@@ -1104,6 +1225,16 @@ if [ "$(jq '.pages | length' "$DW_HOME/explain/index.json")" = 1 ] \
   pass "the retry dw explain gives records page 1 in place: the panel still has one page"
 else
   fail "retry of the record (exit $code: $out): $(ls "$dir/pages" | tr '\n' ' ')"
+fi
+# A page goes into the record that was being recorded when dw explain took its turn at the panel, and
+# its journal line with it, whatever the pointer says once the page is built (a dw start elsewhere)
+printf '# 建てている間\n\n本文\n' > "$scratch/meanwhile.md"
+DW_CHECK_OTHER="$RECORDS/took-over" in_dw pointer_moves_once_built cmd_explain "$scratch/meanwhile.md"
+if [ "$(ls "$dir/pages" | tr '\n' ' ')" = "01-it's.md 02-建てている間.md sections.tsv " ] && [ -z "$(ls "$RECORDS/took-over/pages")" ] \
+  && grep -q '解説 2「建てている間」' "$dir/journal.md" && [ ! -e "$RECORDS/took-over/journal.md" ]; then
+  pass "a page is saved in the record dw explain read under the panel's lock, its journal line too, though the pointer moved meanwhile"
+else
+  fail "pointer moved while a page was built (exit $code: $out): pages [$(ls "$dir/pages" | tr '\n' ' ')], took-over [$(ls -A "$RECORDS/took-over" "$RECORDS/took-over/pages" | tr '\n' ' ')]"
 fi
 rm -f "$DW_HOME/record_dir"
 rm -rf "$DW_HOME/explain"
@@ -1188,16 +1319,29 @@ else
 fi
 rm -f "$DW_HOME/record_dir"
 
-# dw record reads the panel's pages under the explainer's lock: while another dw shows a page again
-# it saves none (the title it read could be the earlier one), says so and fails
+# dw record takes the explainer's lock before it names, renames or points at a record: while another
+# dw holds it (it shows a page again, or names the record itself) nothing changes, and dw record
+# says so and fails
+printf '%s' "$RECORDS/backfill" > "$DW_HOME/record_dir"
 holder=$(hold_like_another_dw "$DW_HOME/explain/.dw-lock")
 DW_LOCK_WAIT=0 in_dw cmd_record serial
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
-if [ "$code" = 1 ] && grep -q '^recording: ' <<< "$out" && grep -q 'the pages of the panel could not be saved in the record yet' <<< "$out" \
-  && [ -z "$(ls "$RECORDS/serial/pages" 2>/dev/null)" ]; then
-  pass "dw record while another dw changes the panel saves no page under a title that may be stale, and says so"
+if [ "$code" = 1 ] && ! grep -q '^recording: ' <<< "$out" && grep -q 'the record was not named or started' <<< "$out" \
+  && [ ! -e "$RECORDS/serial" ] && [ -d "$RECORDS/backfill" ] && [ "$(cat "$DW_HOME/record_dir")" = "$RECORDS/backfill" ]; then
+  pass "dw record while another dw holds the panel names no record, renames none and leaves the pointer: it says so and fails"
 else
-  fail "backfill under the explainer lock (exit $code: $out): $(ls "$RECORDS/serial/pages" 2>&1 | tr '\n' ' ')"
+  fail "dw record under the explainer lock (exit $code: $out): pointer $(cat "$DW_HOME/record_dir" 2>&1), $(ls "$RECORDS" | tr '\n' ' ')"
+fi
+rm -f "$DW_HOME/record_dir"
+# The panel's pages go into the record dw record named, whatever the pointer says by the time each is
+# saved (a dw start elsewhere moves it): here it moves to another record before the first page
+mkdir -p "$RECORDS/elsewhere/pages"
+DW_CHECK_OTHER="$RECORDS/elsewhere" in_dw pointer_moves_meanwhile cmd_record named-here
+if [ "$code" = 0 ] && [ "$(ls "$RECORDS/named-here/pages" | tr '\n' ' ')" = "01-一枚目.md 02-二枚目.md sections.tsv " ] \
+  && [ -z "$(ls "$RECORDS/elsewhere/pages")" ]; then
+  pass "dw record saves the panel's pages into the record it named, not the one the pointer moved to meanwhile"
+else
+  fail "pointer moved during dw record (exit $code: $out): named-here [$(ls "$RECORDS/named-here/pages" 2>&1 | tr '\n' ' ')] elsewhere [$(ls "$RECORDS/elsewhere/pages" 2>&1 | tr '\n' ' ')]"
 fi
 rm -f "$DW_HOME/record_dir"
 
