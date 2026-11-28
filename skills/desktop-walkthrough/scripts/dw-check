@@ -630,7 +630,7 @@ umask 022
 in_dw record_page 1 "一枚目" "$scratch/panel-source.md" "" quiet
 umask "$umask_before"
 if [ "$code" = 0 ] && [ -f "$dir/pages/01-一枚目.md" ] && [ ! -L "$dir/pages/01-一枚目.md" ] \
-  && [ "$(command stat -f %Lp "$dir/pages/01-一枚目.md")" = 600 ] && [ ! -e "$dir/pages/01-旧い題.md" ] && [ ! -L "$dir/pages/01-旧い題.md" ] \
+  && [ "$(/usr/bin/stat -f %Lp "$dir/pages/01-一枚目.md")" = 600 ] && [ ! -e "$dir/pages/01-旧い題.md" ] && [ ! -L "$dir/pages/01-旧い題.md" ] \
   && [ "$(cat "$scratch/linked-page-target.md")" = "$(printf '# 旧い題\n\n本文 1')" ]; then
   pass "a page that takes the place of a link to a private file is private too: its bits are the file's, not the link's"
 else
@@ -644,7 +644,7 @@ printf '%s' "$dir" > "$DW_HOME/record_dir"
 before=$(files_but_lock "$dir/pages")
 in_dw mode_cannot_be_read record_page 1 "新しい題" "$scratch/panel-source.md" "" quiet
 if [ "$code" = 1 ] && grep -q 'page 1: the permissions of its earlier file .* could not be read' <<< "$out" \
-  && [ "$(files_but_lock "$dir/pages")" = "$before" ] && [ "$(command stat -f %Lp "$dir/pages/01-一枚目.md")" = 600 ] \
+  && [ "$(files_but_lock "$dir/pages")" = "$before" ] && [ "$(/usr/bin/stat -f %Lp "$dir/pages/01-一枚目.md")" = 600 ] \
   && grep -q '本文 1' "$dir/pages/01-一枚目.md"; then
   pass "a save that cannot read the permissions of the page it replaces stops: the page stays as it was, private"
 else
