@@ -277,3 +277,78 @@ test('a text quoting thousands of keys reports each on its own line, in time tha
   // gstack-timing-ok: the bound is the contract; checking every earlier finding and re-splitting the prefix took about 10 s here
   expect(performance.now() - started).toBeLessThan(1500)
 })
+
+test('a short Basic credential of letters alone is found and masked when it decodes to user:password; a word of prose is not', () => {
+  // Arrange: base64 of `b:abga` is letters alone, without padding or two capitals close together
+  const credential = btoa('b:abga')
+  const trace = `> Authorization: Basic ${credential}\n> Accept: */*\nSee Authorization: Basic AuthData in the manual.`
+
+  // Act
+  const findings = findSecrets(trace)
+  const shown = maskSecrets(trace)
+
+  // Assert
+  expect(credential).toBe('YjphYmdh')
+  expect(findings).toEqual([{ pattern: 'authorization-header', index: 2, line: 1 }])
+  expect(shown).toBe('> Authorization: Basic •••\n> Accept: */*\nSee Authorization: Basic AuthData in the manual.')
+})
+
+test('a Basic credential without a user name, a token after a colon, is found and masked like one with both', () => {
+  // Arrange: base64 of `:iabga` is letters alone, as a token is sent where there is no user name
+  const credential = btoa(':iabga')
+  const trace = `> Authorization: Basic ${credential}\n> Accept: */*`
+
+  // Act
+  const findings = findSecrets(trace)
+  const shown = maskSecrets(trace)
+
+  // Assert
+  expect(credential).toBe('OmlhYmdh')
+  expect(findings).toEqual([{ pattern: 'authorization-header', index: 2, line: 1 }])
+  expect(shown).toBe('> Authorization: Basic •••\n> Accept: */*')
+})
+
+test('the full stop that ends a sentence after a long credential stays readable', () => {
+  // Arrange
+  const token = ['abc123', 'x'.repeat(20), 'z9'].join('')
+  const text = `Send it as Bearer ${token}. Or as Authorization: Basic ${token}.`
+
+  // Act
+  const shown = maskSecrets(text)
+
+  // Assert
+  expect(shown).toBe('Send it as Bearer •••. Or as Authorization: Basic •••.')
+})
+
+test('a credential of fifteen characters that ends a sentence is still found and masked, and its full stop stays readable', () => {
+  // Arrange: the sixteen characters a credential needs are counted with the full stop, as before
+  const token = ['abc123', 'x'.repeat(7), 'z9'].join('')
+  const text = `Send it as Bearer ${token}. Or as Authorization: Basic ${token}.`
+
+  // Act
+  const findings = findSecrets(text)
+  const shown = maskSecrets(text)
+
+  // Assert
+  expect(token).toHaveLength(15)
+  expect(findings).toEqual([
+    { pattern: 'authorization-header', index: 11, line: 1 },
+    { pattern: 'authorization-header', index: 41, line: 1 },
+  ])
+  expect(shown).toBe('Send it as Bearer •••. Or as Authorization: Basic •••.')
+})
+
+test('a prefixed key is masked wherever its first digit comes, and a run of letters and dashes after the prefix stays readable', () => {
+  // Arrange: a digit after 5000 letters (the look for one used to stop after 256), and a run without any
+  const lateDigitKey = ['sk-', 'a'.repeat(5000), '7', 'b'.repeat(20)].join('')
+  const prose = `sk-${'learn-'.repeat(50)}guide`
+  const text = `key ${lateDigitKey}\nsee ${prose}`
+
+  // Act
+  const findings = findSecrets(text)
+  const shown = maskSecrets(text)
+
+  // Assert
+  expect(findings).toEqual([{ pattern: 'prefixed-api-key-with-dashes', index: 4, line: 1 }])
+  expect(shown).toBe(`key sk-•••\nsee sk-${'learn-'.repeat(50)}guide`)
+})
