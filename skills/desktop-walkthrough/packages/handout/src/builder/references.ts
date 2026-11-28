@@ -1,5 +1,5 @@
 import { maskSecrets } from '../../../../hooks/secrets'
-import { XLINK_NAMESPACE } from '../constants'
+import { CSS_ATTRIBUTES, SVG_PART_BY_HREF_ELEMENTS, XLINK_NAMESPACE } from '../constants'
 import type { Diagnostic, HandoutPage, Warning } from '../contract'
 import { cssLoads } from '../utils/cssLoads'
 import { excerpt } from '../utils/excerpt'
@@ -12,8 +12,9 @@ const LOADED_ATTRIBUTES: ReadonlySet<string> = new Set(['src', 'poster', 'backgr
 
 /**
  * Diagram elements that draw the file their `href` names: a filter's picture, and a `<use>` of a
- * shape in another file. Every other `href` in a diagram names a part of the page (a gradient, a
- * pattern, a path) or is a link; an `<image>` is embedded by {@link embedImages}.
+ * shape in another file. An `<image>` is embedded by {@link embedImages}; a gradient, a pattern or a
+ * text's path takes a part from what its `href` names ({@link SVG_PART_BY_HREF_ELEMENTS}); every
+ * other `href` in a diagram is a link, or one nothing draws from.
  */
 const DRAWN_BY_REFERENCE: ReadonlySet<string> = new Set(['feImage', 'use'])
 
@@ -25,24 +26,6 @@ const LINK_ATTRIBUTES: ReadonlySet<string> = new Set([
   'formaction',
   'cite',
   'longdesc',
-])
-
-/**
- * Attributes whose value is CSS, where `url(…)` loads something: `style`, and the SVG presentation
- * attributes that take a paint server, a filter, a clip, a mask, a marker or a cursor. Any other
- * attribute (an `alt` that explains `url(x.png)`) is text, never read as CSS.
- */
-const CSS_ATTRIBUTES: ReadonlySet<string> = new Set([
-  'style',
-  'fill',
-  'stroke',
-  'filter',
-  'clip-path',
-  'mask',
-  'marker-start',
-  'marker-mid',
-  'marker-end',
-  'cursor',
 ])
 
 /**
@@ -99,7 +82,8 @@ export function unembeddableResources(page: HandoutPage, html: string): Diagnost
 
 /**
  * Find the diagram elements of a page that draw a file they name by `href` (an `<feImage>`, a `<use>`
- * of another file): the Handout carries no such file, so the drawing would be incomplete.
+ * of another file) or take a part from one (a gradient or a pattern that inherits another file's, a
+ * text's path): the Handout carries no such file, so the drawing would be incomplete.
  *
  * Why it exists: the sanitizer removes a `<use>` and a `file:` address, so after it such a drawing
  * would lose its part without a word; read before it, the agent learns. Only the `href` a browser
@@ -109,11 +93,13 @@ export function unembeddableResources(page: HandoutPage, html: string): Diagnost
  *
  * @param page - The page the content belongs to (its number names it in messages).
  * @param html - The page's content, pictures embedded, not yet sanitized.
- * @returns One HANDOUT_IMAGE per element that draws a file; empty when every reference is within the page.
+ * @returns One HANDOUT_IMAGE per element that needs a file; empty when every reference is within the page.
  *
  * @example
  * drawnFiles(page, '<svg><use href="parts.svg#box"></use></svg>')
  * // [{ code: 'HANDOUT_IMAGE', message: 'page 4: the use element loads parts.svg#box, …', page: 4 }]
+ * drawnFiles(page, '<svg><linearGradient href="theme.svg#warm"></linearGradient></svg>')
+ * // [{ code: 'HANDOUT_IMAGE', message: 'page 4: the linearGradient element takes a part from theme.svg#warm, …', page: 4 }]
  * drawnFiles(page, '<svg><use href="#box"></use></svg>') // []
  */
 export function drawnFiles(page: HandoutPage, html: string): Diagnostic[] {
@@ -121,7 +107,9 @@ export function drawnFiles(page: HandoutPage, html: string): Diagnostic[] {
   holder.innerHTML = html
   const diagnostics: Diagnostic[] = []
   for (const element of Array.from(holder.content.querySelectorAll('*'))) {
-    if (!DRAWN_BY_REFERENCE.has(element.localName) || element.closest('svg') === null) continue
+    const name = element.localName
+    const drawsFile = DRAWN_BY_REFERENCE.has(name)
+    if ((!drawsFile && !SVG_PART_BY_HREF_ELEMENTS.has(name)) || element.closest('svg') === null) continue
     const reference = (
       element.getAttribute('href') ??
       element.getAttributeNS(XLINK_NAMESPACE, 'href') ??
@@ -131,7 +119,9 @@ export function drawnFiles(page: HandoutPage, html: string): Diagnostic[] {
     if (reference === '' || reference.startsWith('#')) continue
     diagnostics.push({
       code: 'HANDOUT_IMAGE',
-      message: `page ${page.n}: the ${element.localName} element loads ${quoted(reference)}, which a Handout does not carry: show the picture with an image instead`,
+      message: drawsFile
+        ? `page ${page.n}: the ${name} element loads ${quoted(reference)}, which a Handout does not carry: show the picture with an image instead`
+        : `page ${page.n}: the ${name} element takes a part from ${quoted(reference)}, a file a Handout does not carry: put that part in the diagram itself`,
       page: page.n,
     })
   }

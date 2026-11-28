@@ -363,3 +363,21 @@ test('a use whose SVG 2 href names a part of the page draws it, even with an XLi
   // Assert
   expect(diagnostics).toEqual([])
 })
+
+test('a diagram whose gradient, pattern or text path takes a part from another file stops the export', () => {
+  // Arrange
+  const html =
+    '<svg><defs><linearGradient id="warm" href="theme.svg#warm"></linearGradient>' +
+    '<pattern id="dots" xlink:href="tiles.svg#dots"></pattern></defs>' +
+    '<text><textPath href="paths.svg#curve">図</textPath></text></svg>'
+
+  // Act
+  const diagnostics = drawnFiles(page, html)
+
+  // Assert
+  expect(diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+    'page 4: the linearGradient element takes a part from theme.svg#warm, a file a Handout does not carry: put that part in the diagram itself',
+    'page 4: the pattern element takes a part from tiles.svg#dots, a file a Handout does not carry: put that part in the diagram itself',
+    'page 4: the textPath element takes a part from paths.svg#curve, a file a Handout does not carry: put that part in the diagram itself',
+  ])
+})
