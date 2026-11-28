@@ -1,7 +1,8 @@
 /**
  * What some CSS loads: the target of each `url(…)`, the strings of `image-set(…)`, and `@import`'s
  * string, quotes trimmed, without the tabs and line feeds a URL drops. A reference within the
- * document (`url(#arrow)`, how a diagram points at its own markers and gradients) loads nothing.
+ * document (`url(#arrow)`, how a diagram points at its own markers and gradients) loads nothing, and
+ * neither does the format an image-set names for a picture (`type("image/png")`).
  *
  * Why it exists: a Handout carries only what was checked, so every reader of CSS has to find what a
  * browser would load, however it is spelled (`u\\72l(` is `url(`). Called by
@@ -17,6 +18,7 @@
  *
  * @example
  * cssLoads('fill: url(#gradient); background: image-set("bg.png" 1x)') // ['bg.png']
+ * cssLoads('background: image-set("bg.avif" type("image/avif"))')     // ['bg.avif']
  * cssLoads('@import "theme.css";')                                     // ['theme.css']
  * cssLoads('background: url("im\\a age.png")')                         // ['image.png']
  */
@@ -25,9 +27,10 @@ export function cssLoads(written: string): string[] {
   const urls: string[] = []
   const sets: string[] = []
   const imports: string[] = []
-  // Whether each function or parenthesis still open is an image-set: its strings load, also the ones
-  // inside a function of its own (an option before a picture may be one, like a gradient)
-  const open: boolean[] = []
+  // What each function or parenthesis still open is. The strings of an image-set load, also the ones
+  // inside a function of its own (an option before a picture may be one, like a gradient); the string
+  // of a type() is the name of a format (`type("image/png")`), which loads nothing
+  const open: OpenGroup[] = []
   tokens.forEach((token, position) => {
     const next = tokens[position + 1]
     switch (token.kind) {
@@ -37,16 +40,16 @@ export function cssLoads(written: string): string[] {
       case 'function':
         // url("…"): the string right after it is the target
         if (token.name === 'url' && next?.kind === 'string') urls.push(next.value)
-        open.push(token.name.endsWith('image-set'))
+        open.push(token.name.endsWith('image-set') ? 'image-set' : token.name === 'type' ? 'type' : 'other')
         break
       case 'open':
-        open.push(false)
+        open.push('other')
         break
       case 'close':
         open.pop()
         break
       case 'string':
-        if (open.includes(true)) sets.push(token.value)
+        if (open.includes('image-set') && open.at(-1) !== 'type') sets.push(token.value)
         break
       case 'at':
         // @import's string may follow at once or after comments, which are no tokens
@@ -63,6 +66,12 @@ export function cssLoads(written: string): string[] {
     .map((target) => withoutEdgeControls(target).replace(/[\t\n\r]/g, ''))
     .filter((target) => target !== '' && !target.startsWith('#'))
 }
+
+/**
+ * What a function or a parenthesis that {@link cssLoads} is inside of is: an `image-set(…)`, whose
+ * strings name pictures; a `type(…)`, whose string names a format; or anything else.
+ */
+type OpenGroup = 'image-set' | 'type' | 'other'
 
 /**
  * A URL without the control characters and spaces around it (U+0000 to U+0020), which a browser's URL
