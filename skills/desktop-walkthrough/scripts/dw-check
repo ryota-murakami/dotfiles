@@ -77,6 +77,35 @@ pointer_moves_meanwhile() {
   "$@"
 }
 
+# An editor saving page 1 while dw explain --clear archives the record. Its save lands right after
+# the clear copied the page to the archive ($DW_CHECK_SAVE_AT=copy), or right after the clear checked
+# that copy (check). With DW_CHECK_SECOND_SAVE set, the editor saves once more, as a new file under
+# the page's name, right after the clear took the page out of pages/. Then "$@"
+saved_during_clear() {
+  cp() {
+    command cp "$@" || return
+    # The archive copy of page 1: cp -p PAGE ARCHIVE/
+    if [ "$DW_CHECK_SAVE_AT" = copy ] && [ "${1:-}" = -p ] && [[ "${2:-}" == */pages/01-*.md ]] && [[ "${3:-}" == */cleared-*/ ]]; then
+      printf '後から保存した行\n' >> "$2"
+    fi
+  }
+  cmp() {
+    command cmp "$@" || return
+    # The check of that copy, which found it whole: cmp -s PAGE ARCHIVE/PAGE
+    if [ "$DW_CHECK_SAVE_AT" = check ] && [[ "${2:-}" == */pages/01-*.md ]] && [[ "${3:-}" == */cleared-*/01-*.md ]]; then
+      printf '後から保存した行\n' >> "$2"
+    fi
+  }
+  mv() {
+    command mv "$@" || return
+    # Page 1 taken out of pages/: mv PAGE pages/.1.clearing.PID (not the mv -n that puts it back)
+    if [ -n "${DW_CHECK_SECOND_SAVE:-}" ] && [[ "${1:-}" == */pages/01-*.md ]] && [[ "${2:-}" == */pages/.1.clearing.* ]]; then
+      printf '# さらに新しい保存\n' > "$1"
+    fi
+  }
+  "$@"
+}
+
 # mktemp as it is when no scratch file or folder can be made (a full disk): it fails and names none.
 # Then "$@"
 without_scratch() {
@@ -938,6 +967,49 @@ else
   fail "piped sections.tsv on resume (exit $code after $waited s: $out): $(cat "$DW_HOME/explain/index.json" 2>/dev/null)"
 fi
 rm -rf "$DW_HOME/explain"
+
+# A page saved between its copy to the archive and the check of that copy stops the clear: the copy
+# is not the page any more, so nothing is removed and no archive is left
+dir=$(two_page_record saved-before-check)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+DW_CHECK_SAVE_AT=copy in_dw saved_during_clear record_clear
+if [ "$code" = 1 ] && grep -q 'page 1 could not be copied to the archive: nothing was removed' <<< "$out" \
+  && [ "$(cat "$dir/pages/01-一枚目.md")" = "$(printf '# 一枚目\n\n本文 1\n後から保存した行')" ] && [ -f "$dir/pages/02-二枚目.md" ] \
+  && [ -z "$(find "$dir/pages" -maxdepth 1 -type d -name 'cleared-*')" ] && [ "$(cat "$dir/pages/sections.tsv")" = "$(printf '1\t\n2\t')" ]; then
+  pass "a page saved between its copy to the archive and the check of the copy stops the clear: nothing is removed"
+else
+  fail "page saved before its archive copy was checked (exit $code: $out): pages [$(ls "$dir/pages" | tr '\n' ' ')]"
+fi
+# A page saved again after its copy was checked is never lost: the page as archived is in the
+# archive, the later save stays in pages/ with its row, and the clear says it did not finish
+dir=$(two_page_record saved-during-clear)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+DW_CHECK_SAVE_AT=check in_dw saved_during_clear record_clear
+archive=$(find "$dir/pages" -maxdepth 1 -type d -name 'cleared-*')
+if [ "$code" = 2 ] && grep -q 'page(s) 1 could not be removed from pages/, or were saved again meanwhile' <<< "$out" \
+  && [ "$(cat "$dir/pages/01-一枚目.md")" = "$(printf '# 一枚目\n\n本文 1\n後から保存した行')" ] \
+  && [ "$(cat "$archive/01-一枚目.md")" = "$(printf '# 一枚目\n\n本文 1')" ] \
+  && [ ! -e "$dir/pages/02-二枚目.md" ] && [ -f "$archive/02-二枚目.md" ] \
+  && [ "$(cat "$dir/pages/sections.tsv")" = "$(printf '1\t')" ]; then
+  pass "a page saved again while the clear archives it stays in pages/ with its row: the archive holds it as it was copied"
+else
+  fail "page saved during a clear (exit $code: $out): pages [$(ls "$dir/pages" | tr '\n' ' ')] archive [$(ls "$archive" 2>&1 | tr '\n' ' ')]"
+fi
+# Saved once more under the page's name after the clear took the page out: the newest save stays in
+# pages/, and the save before it goes into the archive beside the copy, so neither is lost
+dir=$(two_page_record saved-twice-during-clear)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+DW_CHECK_SAVE_AT=check DW_CHECK_SECOND_SAVE=1 in_dw saved_during_clear record_clear
+archive=$(find "$dir/pages" -maxdepth 1 -type d -name 'cleared-*')
+if [ "$code" = 2 ] && [ "$(cat "$dir/pages/01-一枚目.md")" = '# さらに新しい保存' ] \
+  && [ "$(cat "$archive/01-一枚目.md")" = "$(printf '# 一枚目\n\n本文 1')" ] \
+  && [ "$(cat "$archive/01-一枚目.saved-later.md")" = "$(printf '# 一枚目\n\n本文 1\n後から保存した行')" ] \
+  && [ -z "$(find "$dir/pages" -maxdepth 1 -name '.*.clearing.*')" ]; then
+  pass "a page saved twice while the clear archives it keeps every save: the newest in pages/, the one before it in the archive"
+else
+  fail "page saved twice during a clear (exit $code: $out): pages [$(ls -A "$dir/pages" | tr '\n' ' ')] archive [$(ls "$archive" 2>&1 | tr '\n' ' ')]"
+fi
+rm -f "$DW_HOME/record_dir"
 
 # A clear whose record cannot empty its sections.tsv (the file is locked) is a clear that did not
 # finish: dw says where the pages are, the panel is left as it was, and clearing again clears it

@@ -977,6 +977,9 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
     let writePauseMs: Int
     /// Test only (input.json limits.digestLimitBytes): the largest earlier Handout whose content is read.
     let digestLimit: Int
+    /// Test only (input.json limits.endPageProcessAt): the page whose web content process is ended as
+    /// the page starts to load, standing in for one that crashes while it renders.
+    let endPageProcessAt: Int?
     /// Page number → built page, relative to explainDir.
     let builtPages: [Int: String]
     let window: NSWindow
@@ -1007,7 +1010,7 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
 
     init(input: [String: Any], explainDir: URL, distDir: URL, out: String, logPath: String,
          pageLimitMs: Int, runLimitMs: Int, parentCheckMs: Int, writePauseMs: Int = 0,
-         digestLimit: Int = digestLimitBytes, builtPages: [Int: String]) {
+         digestLimit: Int = digestLimitBytes, endPageProcessAt: Int? = nil, builtPages: [Int: String]) {
         self.input = input
         self.explainDir = explainDir
         self.distDir = distDir
@@ -1018,6 +1021,7 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
         self.parentCheckMs = parentCheckMs
         self.writePauseMs = writePauseMs
         self.digestLimit = digestLimit
+        self.endPageProcessAt = endPageProcessAt
         self.builtPages = builtPages
         // Ordered in, so WebKit lays out; invisible and click-through, so nobody sees or hits it
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 1000),
@@ -1401,6 +1405,19 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
         loadFailed(webView, error)
     }
 
+    /// Test only (input.json limits.endPageProcessAt): once the named page has begun to load, its web
+    /// content process is ended, as a crash would end it. WebKit tells the run the same way
+    /// (`webViewWebContentProcessDidTerminate`).
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard webView === pageView, let page = pendingRender?.page, page == endPageProcessAt else { return }
+        let end = NSSelectorFromString("_killWebContentProcessAndResetState")
+        guard webView.responds(to: end) else {
+            return log("limits.endPageProcessAt: this WebKit cannot end a web content process")
+        }
+        log("limits.endPageProcessAt: ending the web content process of page \(page)")
+        webView.perform(end)
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         loadFailed(webView, error)
     }
@@ -1531,6 +1548,7 @@ let renderer = Renderer(input: input, explainDir: URL(fileURLWithPath: explainPa
                         pageLimitMs: pageLimitMs, runLimitMs: runLimitMs,
                         parentCheckMs: (limits["parentMs"] as? Int) ?? defaultParentCheckMs,
                         writePauseMs: (limits["writePauseMs"] as? Int) ?? 0,
-                        digestLimit: (limits["digestLimitBytes"] as? Int) ?? digestLimitBytes, builtPages: builtPages)
+                        digestLimit: (limits["digestLimitBytes"] as? Int) ?? digestLimitBytes,
+                        endPageProcessAt: limits["endPageProcessAt"] as? Int, builtPages: builtPages)
 renderer.start()
 withExtendedLifetime(renderer) { app.run() }
