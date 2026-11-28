@@ -5,6 +5,7 @@ import {
   IMAGE_TOTAL_LIMIT_BYTES,
   NESTED_PICTURE_DEPTH,
   SVG_PART_BY_HREF_ELEMENTS,
+  VERIFY_IMAGE_DECODE_LIMIT_MS,
   XLINK_NAMESPACE,
 } from '../constants'
 import type { Diagnostic, HandoutPage } from '../contract'
@@ -13,6 +14,7 @@ import { byteTexts } from '../utils/byteTexts'
 import { collectReadableText } from '../utils/collectReadableText'
 import { cssLoads } from '../utils/cssLoads'
 import { decodeBase64 } from '../utils/decodeBase64'
+import { decodesAsPicture } from '../utils/decodesAsPicture'
 import { decodeXmlEntities } from '../utils/decodeXmlEntities'
 import { encodeBase64 } from '../utils/encodeBase64'
 import { excerpt } from '../utils/excerpt'
@@ -369,6 +371,8 @@ function tooLarge(): EmbedFailure {
  * and anything else has to be a picture, checked the same way one level deeper. Whether a picture
  * decodes is checked where it is shown, once: the finished Handout is opened in the browser before
  * it is published, and a broken or cut-off picture stops the export there ({@link judgeVerification}).
+ * A raster picture an SVG carries is decoded here instead ({@link decodesAsPicture}): the drawing
+ * around it decodes in the finished Handout whether or not the picture inside it does.
  *
  * @param bytes - A file's contents, or the data written into a page.
  * @param depth - How deep inside other pictures these bytes sit (0 for the picture a page names).
@@ -516,6 +520,19 @@ async function inspectImage(
       inflatedBytes += inflated.bytes.length
       const compressedSecret = metadataSecretShape(inflated.bytes)
       if (compressedSecret) return secretIn(compressedSecret, METADATA_ADVICE, ' in its metadata')
+    }
+  }
+  // A picture a page shows is decoded in the finished Handout. One a drawing carries is not: the
+  // drawing around it decodes either way, and would show with a hole where the picture is. It is
+  // decoded here, in the builder's own view
+  if (depth > 0 && !(await decodesAsPicture(mime, bytes, VERIFY_IMAGE_DECODE_LIMIT_MS))) {
+    return {
+      ok: false,
+      failure: {
+        code: 'HANDOUT_IMAGE',
+        reason:
+          'the browser cannot decode (it is cut off or damaged): save that picture again and put it back into the SVG',
+      },
     }
   }
   return { ok: true, mime, rasters: 1 }
