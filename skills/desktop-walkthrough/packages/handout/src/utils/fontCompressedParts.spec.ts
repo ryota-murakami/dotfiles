@@ -61,6 +61,27 @@ test('a WOFF2 gives the one stream that holds its tables, found after a director
   })
 })
 
+test('a WOFF2 whose glyf and loca name themselves in full follow the same rule as ones named by number', () => {
+  // Arrange: glyf written out (63, "glyf") and transformed at version 0, so two lengths follow; loca
+  // written out (63, "loca") and stored untransformed (version 3), so one does
+  const glyfInFull = [63, 0x67, 0x6c, 0x79, 0x66, 0x81, 0x00, 0x81, 0x01]
+  const locaInFull = [0xc0 | 63, 0x6c, 0x6f, 0x63, 0x61, 0x10]
+  const stream = brotliCompressSync(new TextEncoder().encode('Copyright 書体'))
+  const font = woff2({
+    flavor: 0x00010000,
+    tableCount: 2,
+    directory: [...glyfInFull, ...locaInFull],
+    stream,
+    metadata: new Uint8Array(),
+  })
+
+  // Act
+  const result = fontCompressedParts(font)
+
+  // Assert
+  expect(result).toEqual({ ok: true, parts: [{ format: 'brotli', bytes: new Uint8Array(stream) }] })
+})
+
 test('a WOFF2 collection gives its stream after the collection’s own directory', () => {
   // Arrange: one table, then a collection of two fonts (version, 2 fonts; each: 1 table, flavor, table 0)
   const oneTable = [5, 0x20]

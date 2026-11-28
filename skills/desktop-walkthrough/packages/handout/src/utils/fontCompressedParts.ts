@@ -1,8 +1,10 @@
 import {
   WOFF2_BASE128_BYTES,
   WOFF2_COLLECTION_FLAVOR,
+  WOFF2_GLYF_NAME,
   WOFF2_GLYF_TAG,
   WOFF2_HEADER_BYTES,
+  WOFF2_LOCA_NAME,
   WOFF2_LOCA_TAG,
   WOFF2_OWN_TAG,
   WOFF2_SIGNATURE,
@@ -125,12 +127,20 @@ function woff2Parts(bytes: Uint8Array, view: DataView): FontCompressedPart[] | n
     const flags = view.getUint8(position)
     const tag = flags & 0x3f
     const transformVersion = flags >> 6
-    // The flags, then the table's own tag when it is none of the known ones, then its real length
-    position = afterBase128(bytes, position + 1 + (tag === WOFF2_OWN_TAG ? 4 : 0))
+    // A tag of its own is written out in the four bytes after the flags. One that spells glyf or
+    // loca is that table all the same, as a reader of the font takes it
+    const hasOwnTag = tag === WOFF2_OWN_TAG
+    const ownName = hasOwnTag && position + 5 <= bytes.length ? view.getUint32(position + 1) : null
+    const isGlyfOrLoca =
+      tag === WOFF2_GLYF_TAG ||
+      tag === WOFF2_LOCA_TAG ||
+      ownName === WOFF2_GLYF_NAME ||
+      ownName === WOFF2_LOCA_NAME
+    // The flags, then the table's own tag when it has one, then its real length
+    position = afterBase128(bytes, position + 1 + (hasOwnTag ? 4 : 0))
     // A transformed table says its transformed length too: glyf and loca are transformed at version
     // 0, every other table at any version but 0
-    const isTransformed =
-      tag === WOFF2_GLYF_TAG || tag === WOFF2_LOCA_TAG ? transformVersion === 0 : transformVersion !== 0
+    const isTransformed = isGlyfOrLoca ? transformVersion === 0 : transformVersion !== 0
     if (isTransformed && position !== null) position = afterBase128(bytes, position)
   }
   if (position !== null && view.getUint32(4) === WOFF2_COLLECTION_FLAVOR) {
