@@ -1,6 +1,6 @@
 import { deflateSync } from 'node:zlib'
 
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import type { HostReply, HostRequest } from '../contract'
 import type { HostPort } from './host'
@@ -17,6 +17,10 @@ function hostWithFiles(files: Record<string, string>): HostPort & { asked: strin
   }
   return Object.assign(host, { asked })
 }
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 const page = (markdown: string) => ({
   n: 3,
@@ -1390,4 +1394,64 @@ test('a screenshot an SVG carries where no style is read (an aria-label) is stil
       'page 3:1: the image labelled-data.svg carries a picture that carries a secret shape (aws-access-key-id) in its metadata; save the picture again without it',
     ],
   ])
+})
+
+/** An SVG that carries PICTURE (a PNG's bytes) as the data of an <image>. */
+function svgCarrying(picture: Uint8Array): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,${bytesToBase64(picture)}" width="10" height="10"/></svg>`
+}
+
+test('a cut-off picture an SVG carries stops the export: the drawing would show with a hole where it is', async () => {
+  // Arrange: the browser decodes the whole picture and refuses the one cut after 20 bytes
+  const whole = pngWith([['tEXt', new TextEncoder().encode('Comment\0whole')]])
+  const cutOff = whole.slice(0, 20)
+  const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(function (
+    this: HTMLImageElement,
+  ) {
+    return this.src === `data:image/png;base64,${bytesToBase64(cutOff)}`
+      ? Promise.reject(new Error('EncodingError'))
+      : Promise.resolve()
+  })
+  const host = hostWithFiles({
+    '/r/pages/whole.svg': toBase64(svgCarrying(whole)),
+    '/r/pages/cut.svg': toBase64(svgCarrying(cutOff)),
+  })
+  const html = '<p><img src="whole.svg"><img src="cut.svg"></p>'
+
+  // Act
+  const result = await embedImages(
+    page('![一](whole.svg)\n![二](cut.svg)\n'),
+    html,
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message])).toEqual([
+    [
+      'HANDOUT_IMAGE',
+      'page 3:2: the image cut.svg carries a picture that the browser cannot decode (it is cut off or damaged): save that picture again and put it back into the SVG',
+    ],
+  ])
+  expect(decode).toHaveBeenCalledTimes(2)
+})
+
+test('a picture a page shows is not decoded while it is checked: the finished Handout decodes it where it is shown', async () => {
+  // Arrange
+  const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue()
+  const host = hostWithFiles({ '/r/pages/shot.png': bytesToBase64(pngWith([])) })
+
+  // Act
+  const result = await embedImages(
+    page('![画面](shot.png)\n'),
+    '<p><img src="shot.png"></p>',
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  expect(result.diagnostics).toEqual([])
+  expect(decode).not.toHaveBeenCalled()
 })
