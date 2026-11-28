@@ -588,10 +588,13 @@ title_slug() {
 
 # Keep an explainer page in the record as pages/NN-title.md and rebuild the handbook. GIVEN is the
 # title given with --title ("" when the title came from the page), kept so resume and handout show it.
-# A fifth argument "quiet" skips the journal line (pages added to a record after the fact).
+# A fifth argument "quiet" skips the journal line (pages added to a record after the fact). A sixth
+# names the record's folder: dw record saves into the record it named, whatever the pointer to the
+# running walkthrough's record says by then; without it, that record is the one
 record_page() {
   local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0
-  dir=$(record_dir)
+  dir="${6:-}"
+  [ -n "$dir" ] || dir=$(record_dir)
   [ -n "$dir" ] || return 0
   # A page number is a whole number from 1 with nine digits at most, as record_pages reads them: any
   # other is refused before the record is touched (a longer one would wrap around in the arithmetic
@@ -876,6 +879,16 @@ cmd_record() {
   fi
   case "$name" in */*|.*) die "a record name is a plain folder name, without slashes" ;; esac
   dir="$RECORDS/$name"
+  # Under the explainer's lock from before the record is renamed or pointed at to the last page
+  # saved, taken before the record's as dw explain does. Two dw record at once take turns: one never
+  # renames the record, or points at another, while the other saves the panel's pages into it; and
+  # a page shown again meanwhile (dw explain --page) is never saved here under the title it had
+  # before. While another dw holds the lock nothing changes
+  mkdir -p "$EXPLAIN"
+  if ! hold_lock "$EXPLAIN/.dw-lock" 7; then
+    echo "dw record: the record was not named or started (see above): run dw record $name again" >&2
+    return 1
+  fi
   old=$(record_dir)
   mkdir -p "$RECORDS"
   # A folder named after the start time becomes the chosen name
@@ -883,14 +896,6 @@ cmd_record() {
   record_init "$dir"
   set_record_dir "$dir"
   if [ -f "$EXPLAIN/index.json" ]; then
-    # Under the explainer's lock from reading the index to the last page saved, taken before the
-    # record's as dw explain does: a page shown again meanwhile (dw explain --page) is never saved
-    # here under the title it had before
-    if ! hold_lock "$EXPLAIN/.dw-lock" 7; then
-      echo "recording: $dir"
-      echo "dw record: the pages of the panel could not be saved in the record yet (see above): run dw record $name again to save them" >&2
-      return 1
-    fi
     # One entry of the index per line, as JSON: a tab or a line break in a title stays inside its
     # entry (rows split on them would put part of a title where the next field is read)
     if ! rows=$(jq -c '.pages[]?' "$EXPLAIN/index.json" 2>/dev/null); then
@@ -920,10 +925,11 @@ cmd_record() {
       given=""
       if [ "$title" != "$heading" ] && { [ -n "$heading" ] || [ "$title" != "解説 $n" ]; }; then given="$title"; fi
       # A page the record cannot keep now is said; dw record again saves it (pages kept are skipped)
-      record_page "$n" "$title" "$src" "$given" quiet || missing="$missing $n"
+      # Into the record named here, whatever the pointer says by now (a dw start elsewhere moves it)
+      record_page "$n" "$title" "$src" "$given" quiet "$dir" || missing="$missing $n"
     done <<< "$rows"
-    release_lock 7
   fi
+  release_lock 7
   echo "recording: $dir"
   if [ -n "$missing" ]; then
     echo "dw record: page(s)$missing of the panel could not be saved in the record yet (see above): run dw record $name again to save them" >&2
@@ -1581,12 +1587,13 @@ explain_build() {
 # Show a long explanation as a page in the HUD's explainer panel. Pages are numbered and kept, so the
 # user can page back; --replace rewrites the newest page (to fix a diagram) instead of adding one.
 cmd_explain() {
-  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept
+  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running
   while [ $# -gt 0 ]; do
     case "$1" in
       --title)   title="${2:?--title needs a value}"; shift 2 ;;
       --replace) replace=1; shift ;;
       --page)    page="${2:?--page needs a number}"; shift 2 ;;
+      --record)  bound="${2:?--record needs a record name}"; shift 2 ;;
       --hide|--show|--back)
         # Step the panel aside while the app is the thing to watch (hidden, or behind the app's window
         # like any other window), or bring it back in front. With a page, --back adds the page behind
@@ -1658,12 +1665,22 @@ cmd_explain() {
     if [ "${#page}" -gt 9 ] || [ "$((10#$page))" -lt 1 ]; then die "--page needs a page number between 1 and 999999999: nothing changed"; fi
     page=$((10#$page))
   fi
+  # --record NAME, as the retry dw prints when a record could not keep a page: the page belongs to
+  # that record, so the command goes on only while it is still the one being recorded. Run after
+  # another walkthrough took over, it would otherwise save that walkthrough's page of the same
+  # number, or this page into the other record
+  if [ -n "$bound" ]; then
+    running=$(record_dir)
+    if [ -z "$running" ] || [ "$(basename "$running")" != "$bound" ]; then
+      die "--record: this page belongs to the record $(shell_word "$bound"), which is not the one being recorded now: nothing changed"
+    fi
+  fi
   if [ -z "$src" ] && [ -n "$request" ]; then
     mkdir -p "$EXPLAIN"; printf '%s' "$request" > "$EXPLAIN/visibility-request"
     [ "$request" = show ] && hidden_note "the panel"
     echo "explainer: $request"; return 0
   fi
-  [ -n "$src" ] || die "usage: dw explain <file.md|-> [--title \"<title>\"] [--replace] [--back] | dw explain --back|--show|--hide|--clear"
+  [ -n "$src" ] || die "usage: dw explain <file.md|-> [--title \"<title>\"] [--replace] [--back] [--page N [--record <name>]] | dw explain --back|--show|--hide|--clear"
   [ "$src" = /dev/stdin ] || [ -f "$src" ] || die "no such file: $src"
   [ -f "$SKILL_DIR/explainer/page.html" ] || die "page template missing: $SKILL_DIR/explainer/page.html"
   # The source is read once (standard input too) and its audience markers checked before anything
@@ -1734,8 +1751,9 @@ cmd_explain() {
   # The page is shown either way; a record that could not keep it is said, never passed over
   if ! record_page "$n" "$title" "$md" "$given"; then
     release_lock 7
-    # Running the same command again would add another page: the retry rewrites this one in place
-    retry="dw explain $(shell_word "$md") --page $n"
+    # Running the same command again would add another page: the retry rewrites this one in place,
+    # and only while this record is still the one being recorded (--record)
+    retry="dw explain $(shell_word "$md") --page $n --record $(shell_word "$(basename "$(record_dir)")")"
     [ -n "$given" ] && retry="$retry --title $(shell_word "$given")"
     echo "explainer: page $n is shown, but the record could not keep it (see above): record it with: $retry"
     return 1
