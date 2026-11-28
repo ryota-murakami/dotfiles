@@ -1,6 +1,8 @@
 import { XLINK_NAMESPACE } from '../constants'
 import type { HandoutPage } from '../contract'
+import { cssUrls } from '../utils/cssLoads'
 import { isDrawnDiagram } from '../utils/isDrawnDiagram'
+import { percentDecode } from '../utils/percentDecode'
 
 /** Attributes whose value is an id, or a list of ids separated by white space. */
 const ID_LIST_ATTRIBUTES: ReadonlySet<string> = new Set([
@@ -13,9 +15,6 @@ const ID_LIST_ATTRIBUTES: ReadonlySet<string> = new Set([
   'aria-activedescendant',
   'aria-errormessage',
 ])
-
-/** A reference to a part of the document in CSS: `url(#id)`, with or without quotes, in any case (`URL(#id)`). */
-const URL_REFERENCE = /url\(\s*(["']?)#([^"')\s]+)\1\s*\)/gi
 
 /**
  * Give every id inside an SVG a page wrote a name of its own in the Handout (`p<page>-s<drawing>-<id>`),
@@ -57,6 +56,9 @@ export function ownDrawingIds(page: HandoutPage, html: string): string {
   for (const part of Array.from(holder.content.querySelectorAll('[id]'))) {
     if (part.id !== '' && !firstWithId.has(part.id)) firstWithId.set(part.id, part)
   }
+  // A new name is none of the ids the page holds as written (a page can hold `p1-s1-paint0` itself),
+  // nor one given already
+  const taken = new Set(firstWithId.keys())
   // Every drawing's ids get their new names; `pageNames` keeps those the rest of the page reaches
   // too (the ids whose first part on the page is inside a drawing)
   const pageNames = new Map<string, string>()
@@ -67,7 +69,9 @@ export function ownDrawingIds(page: HandoutPage, html: string): string {
       const id = part.id
       // An empty id names nothing, and `href="#"` (the top of the page) must not come to point at it
       if (id === '') continue
-      const name = `${prefix}${id}`
+      // One name for an id of the drawing, also when two of its parts share the id
+      const name = names.get(id) ?? freeName(`${prefix}${id}`, taken)
+      taken.add(name)
       names.set(id, name)
       if (firstWithId.get(id) === part) pageNames.set(id, name)
       part.id = name
@@ -109,7 +113,8 @@ function renameReferences(element: Element, renamed: ReadonlyMap<string, string>
     const isHref =
       attribute.localName === 'href' &&
       (attribute.namespaceURI === null || attribute.namespaceURI === XLINK_NAMESPACE)
-    const target = isHref && value.trim().startsWith('#') ? renamed.get(value.trim().slice(1)) : undefined
+    const target =
+      isHref && value.trim().startsWith('#') ? renamedPart(value.trim().slice(1), renamed) : undefined
     if (target !== undefined) {
       attribute.value = `#${target}`
       continue
@@ -121,13 +126,88 @@ function renameReferences(element: Element, renamed: ReadonlyMap<string, string>
         .join(' ')
       continue
     }
-    // A paint server, a clip, a mask, a marker or a filter of the drawing: `url(#paint0)`, in a
-    // presentation attribute or in a style
-    if (/url\(/i.test(value)) {
-      attribute.value = value.replace(URL_REFERENCE, (whole, _quote, id: string) => {
-        const own = renamed.get(id)
-        return own === undefined ? whole : `url(#${own})`
-      })
+    // A paint server, a clip, a mask, a marker or a filter of a drawing: `url(#paint0)`, in a
+    // presentation attribute or in a style, read as CSS reads it (`u\\72l(#p\\61int0)` is the same)
+    if (!/url\(/i.test(value) && !value.includes('\\')) continue
+    const { css, urls } = cssUrls(value)
+    let rewritten = css
+    // From the last one, so the places of the earlier ones stay
+    for (let position = urls.length - 1; position >= 0; position--) {
+      const url = urls[position]
+      if (url === undefined || !url.target.startsWith('#')) continue
+      const own = renamedPart(url.target.slice(1), renamed)
+      if (own === undefined) continue
+      rewritten = `${rewritten.slice(0, url.start)}${cssUrlTo(own)}${rewritten.slice(url.end)}`
     }
+    // Left exactly as written when nothing of it was renamed
+    if (rewritten !== css) attribute.value = rewritten
   }
+}
+
+/**
+ * A name no part of the page has yet: the wanted one, else the wanted one with the first number
+ * from 2 that makes it free.
+ *
+ * Why it exists: a page can hold the very id a drawing's part would be renamed to
+ * (`<p id="p1-s1-paint0">`), and two parts with one id would have the drawing's reference reach the
+ * wrong one. Called by {@link ownDrawingIds} for each id of a drawing.
+ *
+ * @param wanted - The name the part would get: its drawing's prefix and its id.
+ * @param taken - The ids the page holds as written, and the names given so far.
+ * @returns A name that is none of them.
+ *
+ * @example
+ * freeName('p1-s1-paint0', new Set(['paint0']))                 // 'p1-s1-paint0'
+ * freeName('p1-s1-paint0', new Set(['paint0', 'p1-s1-paint0'])) // 'p1-s1-paint0-2'
+ */
+function freeName(wanted: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(wanted)) return wanted
+  let number = 2
+  while (taken.has(`${wanted}-${number}`)) number++
+  return `${wanted}-${number}`
+}
+
+/**
+ * The new name of the part a fragment leads to, looked up as a browser looks a fragment up: the id
+ * as written first, then percent-decoded.
+ *
+ * Why it exists: `#%73tep` leads to the part `step`, and a Markdown link to `#詳細` is written
+ * `#%E8%A9%B3%E7%B4%B0`; looked up as written alone, such a link would keep the old id and lead
+ * nowhere. Called by {@link renameReferences} for an `href` and for the address of a `url(…)`.
+ *
+ * @param fragment - What follows the `#`.
+ * @param renamed - The new name of each id the element can reach.
+ * @returns The new name, or undefined when the fragment leads to none of those ids. An escape
+ *   that is no UTF-8 decodes to nothing that is an id, and never throws.
+ *
+ * @example
+ * renamedPart('step', new Map([['step', 'p1-s1-step']]))    // 'p1-s1-step'
+ * renamedPart('%73tep', new Map([['step', 'p1-s1-step']]))  // 'p1-s1-step'
+ * renamedPart('other', new Map([['step', 'p1-s1-step']]))   // undefined
+ */
+function renamedPart(fragment: string, renamed: ReadonlyMap<string, string>): string | undefined {
+  const asWritten = renamed.get(fragment)
+  if (asWritten !== undefined || !fragment.includes('%')) return asWritten
+  return renamed.get(new TextDecoder().decode(percentDecode(fragment)))
+}
+
+/**
+ * `url(#name)` as CSS: plain when the name holds nothing CSS would read as something else, else the
+ * name as a quoted string, its quotes, backslashes and line feeds escaped.
+ *
+ * @param name - A part's new name (its drawing's prefix and the id as the page wrote it).
+ * @returns The reference, to stand where the earlier `url(…)` stood.
+ *
+ * @example
+ * cssUrlTo('p1-s1-paint0') // 'url(#p1-s1-paint0)'
+ * cssUrlTo('p1-s1-my id')  // 'url("#p1-s1-my id")'
+ */
+function cssUrlTo(name: string): string {
+  // White space, a control character, a quote, a parenthesis or a backslash would end or change an
+  // unquoted address
+  const isPlain = Array.from(name).every(
+    (character) => character > ' ' && !'"\'()\\\u007f'.includes(character),
+  )
+  if (isPlain) return `url(#${name})`
+  return `url("#${name.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\a ')}")`
 }
