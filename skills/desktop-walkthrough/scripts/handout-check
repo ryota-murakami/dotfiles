@@ -474,6 +474,51 @@ else
   fail "cut-off picture: $out"
 fi
 
+# A drawing decodes whether or not the picture inside it does: the picture an SVG carries is decoded
+# on its own, so a cut-off one stops the export instead of showing as a hole in the drawing
+new_record nested-image
+printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><image href="data:image/png;base64,%s" width="20" height="10"/></svg>\n' "$PNG_BASE64" > "$RECORDS/nested-image/pages/wrapped.svg"
+printf '\n![図](wrapped.svg)\n' >> "$RECORDS/nested-image/pages/01-書き出しの流れ.md"
+export_record nested-image
+if [ "$code" = 0 ] && grep -q 'src="data:image/svg+xml;base64,' "$RECORDS/nested-image/handout.html"; then
+  pass "an SVG that carries a whole picture is embedded: the picture inside it decodes"
+else
+  fail "SVG carrying a whole picture: $out"
+fi
+new_record cut-nested-image
+printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><image href="data:image/png;base64,%s" width="20" height="10"/></svg>\n' \
+  "$(printf '%s' "$PNG_BASE64" | base64 -D | head -c 40 | base64)" > "$RECORDS/cut-nested-image/pages/wrapped.svg"
+printf '\n![図](wrapped.svg)\n' >> "$RECORDS/cut-nested-image/pages/01-書き出しの流れ.md"
+export_record cut-nested-image
+if [ "$code" = 1 ] && grep -q 'HANDOUT_IMAGE page 1:16: the image wrapped.svg carries a picture that the browser cannot decode' <<< "$out" \
+  && [ ! -e "$RECORDS/cut-nested-image/handout.html" ]; then
+  pass "a cut-off picture inside an SVG stops with HANDOUT_IMAGE: the drawing would have shown with a hole"
+else
+  fail "cut-off picture inside an SVG: $out"
+fi
+
+# A font an SVG carries may keep its names compressed: the tables of a WOFF2 are one Brotli stream,
+# which the builder inflates in WebKit and reads. The font here holds one table in a stream that
+# stores its bytes as they are (a Brotli block of that kind), with a key in its copyright line
+new_record font-key
+font_key=$(printf '%s%s' AKIA IOSFODNN7EXAMPLE)
+font=$(perl -e '
+  my $text = "Copyright $ARGV[0] font";
+  my $block = ((length($text) - 1) << 4) | (1 << 20);
+  my $stream = pack("C3", $block & 255, ($block >> 8) & 255, ($block >> 16) & 255) . $text . "\x03";
+  my $directory = pack("C2", 5, 0x20);
+  print pack("a4 N N n n N N n n N N N N N", "wOF2", 0x00010000, 48 + length($directory) + length($stream),
+    1, 0, 0, length($stream), 1, 0, 0, 0, 0, 0, 0), $directory, $stream;' "$font_key" | base64)
+printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><style>@font-face { font-family: Hand; src: url(data:font/woff2;base64,%s) }</style><text x="2" y="8" font-family="Hand">図</text></svg>\n' "$font" > "$RECORDS/font-key/pages/lettered.svg"
+printf '\n![図](lettered.svg)\n' >> "$RECORDS/font-key/pages/01-書き出しの流れ.md"
+export_record font-key
+if [ "$code" = 1 ] && grep -q 'HANDOUT_SECRET page 1:16: the image lettered.svg carries a secret shape (aws-access-key-id) in a font it carries' <<< "$out" \
+  && ! grep -q "$font_key" <<< "$out" && [ ! -e "$RECORDS/font-key/handout.html" ]; then
+  pass "a key in the tables a WOFF2 font compresses stops with HANDOUT_SECRET, never printed: the stream is inflated and read"
+else
+  fail "key in a WOFF2 font's compressed tables (exit $code): $(sed "s/$font_key/(the key)/g" <<< "$out")"
+fi
+
 new_record metadata-key
 printf '%s' "$PNG_BASE64" | base64 -D > "$RECORDS/metadata-key/pages/shot.png"
 # A key in the picture's text after its image data, assembled at run time
