@@ -113,3 +113,14 @@ test('a string inside another function of an image-set still loads: only a type(
   // Assert
   expect(loads).toEqual(['first.png', 'second.png'])
 })
+
+test('data written where an image-set names a format is still told, so that it is checked like any other', () => {
+  // Arrange
+  const css = 'a { background: image-set("photo.png" type(" data:image/png;base64,iVBOR") 1x) }'
+
+  // Act
+  const loads = cssLoads(css)
+
+  // Assert
+  expect(loads).toEqual(['photo.png', 'data:image/png;base64,iVBOR'])
+})
