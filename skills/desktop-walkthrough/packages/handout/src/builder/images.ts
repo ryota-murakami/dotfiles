@@ -27,6 +27,7 @@ import { pngChunks } from '../utils/pngChunks'
 import { pngCompressedTexts } from '../utils/pngCompressedTexts'
 import { riffChunks } from '../utils/riffChunks'
 import { srcsetUrls } from '../utils/srcsetUrls'
+import { svgViewFragment } from '../utils/svgViewFragment'
 import { withoutTrailingCommas } from '../utils/withoutTrailingCommas'
 import { resolvePath } from '../utils/resolvePath'
 import type { ImageMime } from '../utils/sniffImage'
@@ -246,17 +247,23 @@ async function embedOne(
   if (source.kind === 'refused') return { code: 'HANDOUT_IMAGE', reason: source.reason }
   // Past the total, nothing more is read or decoded: the export stops with the pictures already counted
   if (ledger.exhausted) return overTotal(ledger)
+  const written = image.getAttribute(attribute) ?? ''
   // Written into the page as data: embedded as its checked bytes alone, rebuilt from the type they
-  // are, so no other text of the source (a parameter of the data URI) travels unchecked
+  // are, so no other text of the source (a parameter of the data URI) travels unchecked. A fragment
+  // after the data is no part of it
   if (source.kind === 'embedded') {
-    const data = dataUriBytes(image.getAttribute(attribute) ?? '')
+    const fragmentStart = written.indexOf('#')
+    const data = dataUriBytes(fragmentStart < 0 ? written : written.slice(0, fragmentStart))
     if (!data.ok) return { code: 'HANDOUT_IMAGE', reason: data.reason }
     const inspected = await inspectImage(data.bytes)
     if (!inspected.ok) return inspected.failure
     const overspent = spend(ledger, data.bytes.length)
     if (overspent) return overspent
     ledger.rasterPictures += inspected.rasters
-    image.setAttribute(attribute, `data:${inspected.mime};base64,${encodeBase64(data.bytes)}`)
+    image.setAttribute(
+      attribute,
+      `data:${inspected.mime};base64,${encodeBase64(data.bytes)}${viewOf(inspected.mime, written)}`,
+    )
     return null
   }
   // One read and one check per file for the whole export
@@ -275,8 +282,28 @@ async function embedOne(
   }
   ledger.rasterPictures += checked.image.rasters
   // The type the bytes are, not the one the name claims: a JPEG saved as .png still shows
-  image.setAttribute(attribute, `data:${checked.image.mime};base64,${checked.image.base64}`)
+  image.setAttribute(
+    attribute,
+    `data:${checked.image.mime};base64,${checked.image.base64}${viewOf(checked.image.mime, written)}`,
+  )
   return null
+}
+
+/**
+ * The view of a drawing its address selects, to go after the data the drawing is embedded as: a
+ * drawing shown as `figure.svg#detail` shows that view in the Handout too. A raster picture has no
+ * views, so its fragment is left behind.
+ *
+ * @param mime - The type the picture's bytes are.
+ * @param written - The picture's address as the page wrote it.
+ * @returns The fragment with its `#` for an SVG whose address names a view ({@link svgViewFragment}), else ''.
+ *
+ * @example
+ * viewOf('image/svg+xml', 'figure.svg#detail') // '#detail'
+ * viewOf('image/png', 'shot.png#detail')       // ''
+ */
+function viewOf(mime: ImageMime, written: string): string {
+  return mime === 'image/svg+xml' ? svgViewFragment(written) : ''
 }
 
 /**

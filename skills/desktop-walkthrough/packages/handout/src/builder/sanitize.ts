@@ -2,6 +2,7 @@ import createDOMPurify from 'dompurify'
 import type { Config } from 'dompurify'
 
 import { HANDOUT_DOM } from '../dom'
+import { isDrawnDiagram } from '../utils/isDrawnDiagram'
 import { scopedDiagramCss } from '../utils/scopedDiagramCss'
 
 /**
@@ -27,9 +28,6 @@ const RESERVED_IDS: ReadonlySet<string> = new Set([
   HANDOUT_DOM.tocDataId,
   HANDOUT_DOM.pageNumberId,
 ])
-
-/** The id page.html gives the svg of a diagram it drew in Handout mode: `p<page>-d<diagram>`. */
-const DIAGRAM_SVG_ID = /^p\d+-d\d+$/
 
 /** A page's position id (`page-3`), which `#3` and the verify probe look up. */
 const PAGE_POSITION_ID = new RegExp(`^${HANDOUT_DOM.pageIdPrefix}\\d+$`)
@@ -86,10 +84,7 @@ export function sanitizePage(html: string): string {
   for (const style of Array.from(fragment.querySelectorAll('style'))) {
     const svg = style.parentElement
     const ownedByDiagram =
-      svg?.localName === 'svg' &&
-      DIAGRAM_SVG_ID.test(svg.id) &&
-      svg.parentElement?.classList.contains('diagram') === true &&
-      style.closest('foreignObject') === null
+      svg?.localName === 'svg' && isDrawnDiagram(svg) && style.closest('foreignObject') === null
     const scoped = ownedByDiagram ? scopedDiagramCss(style.textContent ?? '', svg.id, document) : ''
     if (scoped === '') style.remove()
     else style.textContent = scoped

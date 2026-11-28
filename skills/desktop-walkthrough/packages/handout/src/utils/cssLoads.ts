@@ -66,6 +66,56 @@ export function cssLoads(written: string): string[] {
     .filter((target) => target !== '' && !target.startsWith('#'))
 }
 
+/** One `url(…)` of some CSS: where it stands, and the address it names. */
+export interface CssUrl {
+  /** Where the `url(…)` starts in the text {@link cssUrls} gives back. */
+  start: number
+  /** Where it ends: after its closing parenthesis, or where the text ends first. */
+  end: number
+  /** The address it names, its escapes decoded, as a URL reader takes it. */
+  target: string
+}
+
+/**
+ * Every `url(…)` of some CSS with where it stands, quoted or not, however it is spelled
+ * (`u\\72l(#p\\61int0)` is `url(#paint0)`).
+ *
+ * Why it exists: a writer that has to replace a `url(…)` needs its place in the text as well as its
+ * address read as CSS reads it. Called by {@link ownDrawingIds}, which gives the ids of a page's
+ * drawings new names and points each `url(#…)` at them. A `url("…" …)` with more than its string
+ * inside is left out: nothing here could put it back together.
+ *
+ * @param written - A style attribute or a presentation attribute, as written.
+ * @returns `css`, the text with its line breaks as CSS reads them ({@link asCssReadsLines}), which
+ *   the positions refer to; and `urls`, each `url(…)` in the order it stands.
+ *
+ * @example
+ * cssUrls('fill: url(#a)')   // { css: 'fill: url(#a)', urls: [{ start: 6, end: 13, target: '#a' }] }
+ * cssUrls('fill: url("#a")') // { css: 'fill: url("#a")', urls: [{ start: 6, end: 15, target: '#a' }] }
+ */
+export function cssUrls(written: string): { css: string; urls: CssUrl[] } {
+  const css = asCssReadsLines(written)
+  const tokens = cssTokens(css)
+  const urls: CssUrl[] = []
+  tokens.forEach((token, position) => {
+    if (token.kind === 'url') {
+      urls.push({ start: token.start, end: token.end, target: asUrlReaderTakesIt(token.value) })
+      return
+    }
+    const address = tokens[position + 1]
+    if (token.kind !== 'function' || token.name !== 'url' || address?.kind !== 'string') return
+    // url("…"): from the function's name to its closing parenthesis, or to where the text ends first
+    const after = tokens[position + 2]
+    if (after !== undefined && after.kind !== 'close') return
+    urls.push({
+      start: token.start,
+      end: after?.end ?? address.end,
+      target: asUrlReaderTakesIt(address.value),
+    })
+  })
+  return { css, urls }
+}
+
 /**
  * A target as the browser's URL parser reads it: the control characters and spaces around it go
  * (U+0000 to U+0020, not a no-break space, which stays part of the address), then the tabs and line
@@ -129,7 +179,7 @@ function withoutEdgeControls(target: string): string {
  * escapes decoded, a function's name (lower case) at its opening parenthesis, an at-keyword's name
  * (lower case), a parenthesis, and anything else. White space and comments are no tokens.
  */
-type CssToken =
+type CssTokenKind =
   | { kind: 'string'; value: string }
   | { kind: 'url'; value: string }
   | { kind: 'function'; name: string }
@@ -137,6 +187,27 @@ type CssToken =
   | { kind: 'open' }
   | { kind: 'close' }
   | { kind: 'other' }
+
+/**
+ * A token and where it stands in the text as CSS reads its lines ({@link asCssReadsLines}): from
+ * `start` up to `end`. A function's token ends after its opening parenthesis.
+ */
+type CssToken = CssTokenKind & { start: number; end: number }
+
+/**
+ * CSS text with its line breaks as a browser reads them before anything else: CRLF, CR and form feed
+ * are line feeds. Called by {@link cssTokens}, whose positions refer to this text, and by
+ * {@link cssUrls}, which gives it back with them.
+ *
+ * @param written - CSS as written.
+ * @returns The same text with line feeds only.
+ *
+ * @example
+ * asCssReadsLines('a\r\nb\fc') // 'a\nb\nc'
+ */
+function asCssReadsLines(written: string): string {
+  return written.replace(/\r\n|[\r\f]/g, '\n')
+}
 
 /** Whether a character can be part of a CSS name: a letter, a digit, `_`, `-` or anything not ASCII. */
 const isNameCharacter = (character: string): boolean => /[\w-]/.test(character) || character >= '\u0080'
@@ -158,7 +229,7 @@ const isNameCharacter = (character: string): boolean => /[\w-]/.test(character) 
  */
 function cssTokens(written: string): CssToken[] {
   // As a browser reads CSS: CRLF, CR and form feed are line feeds before anything else
-  const css = written.replace(/\r\n|[\r\f]/g, '\n')
+  const css = asCssReadsLines(written)
   const tokens: CssToken[] = []
   let index = 0
   /** Whether an escape starts at `index`: a backslash followed by anything but a line feed or the end. */
@@ -223,44 +294,45 @@ function cssTokens(written: string): CssToken[] {
     return value
   }
   while (index < css.length) {
+    const start = index
     const character = css[index] ?? ''
+    // What stands here; nothing for a comment or white space, which are no tokens
+    let told: CssTokenKind | null = null
     if (css.startsWith('/*', index)) {
       // A comment runs to its end, or to the end of the text: nothing in it is a token
       const end = css.indexOf('*/', index + 2)
       index = end === -1 ? css.length : end + 2
     } else if (character === '"' || character === "'") {
-      tokens.push({ kind: 'string', value: string(character) })
+      told = { kind: 'string', value: string(character) }
     } else if (/\s/.test(character)) {
       index++
     } else if (character === '(' || character === ')') {
       index++
-      tokens.push({ kind: character === '(' ? 'open' : 'close' })
+      told = { kind: character === '(' ? 'open' : 'close' }
     } else if (character === '@') {
       index++
       const keyword = name()
-      tokens.push(keyword === '' ? { kind: 'other' } : { kind: 'at', name: keyword.toLowerCase() })
+      told = keyword === '' ? { kind: 'other' } : { kind: 'at', name: keyword.toLowerCase() }
     } else if (isNameCharacter(character) || atEscape()) {
       const word = name().toLowerCase()
       if (css[index] !== '(') {
-        tokens.push({ kind: 'other' })
-        continue
+        told = { kind: 'other' }
+      } else {
+        index++
+        // url( with a quote after optional white space is a function holding a string; else the URL
+        // itself follows, unquoted
+        // Sticky, from `index`: no copy of the rest of the text for each function
+        const afterSpace = /[ \t\n]*["']/y
+        afterSpace.lastIndex = index
+        const quoted = afterSpace.test(css)
+        told =
+          word !== 'url' || quoted ? { kind: 'function', name: word } : { kind: 'url', value: unquotedUrl() }
       }
-      index++
-      // url( with a quote after optional white space is a function holding a string; else the URL
-      // itself follows, unquoted
-      // Sticky, from `index`: no copy of the rest of the text for each function
-      const afterSpace = /[ \t\n]*["']/y
-      afterSpace.lastIndex = index
-      const quoted = afterSpace.test(css)
-      if (word !== 'url' || quoted) {
-        tokens.push({ kind: 'function', name: word })
-        continue
-      }
-      tokens.push({ kind: 'url', value: unquotedUrl() })
     } else {
       index++
-      tokens.push({ kind: 'other' })
+      told = { kind: 'other' }
     }
+    if (told !== null) tokens.push({ ...told, start, end: index })
   }
   return tokens
 }

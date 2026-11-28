@@ -1623,3 +1623,63 @@ test('a font whose compressed parts cannot be found or inflated stops the export
     ],
   ])
 })
+
+test('a drawing shown through one of its views keeps that view in the Handout: the fragment goes with the embedded drawing', async () => {
+  // Arrange
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><view id="detail" viewBox="10 0 10 10"/><rect width="20" height="10"/></svg>'
+  const host = hostWithFiles({ '/r/pages/figure.svg': toBase64(svg) })
+  const html =
+    '<p><img src="figure.svg#detail"><img src="figure.svg#svgView(viewBox(0,0,10,10))"><img src="figure.svg"></p>'
+
+  // Act
+  const result = await embedImages(
+    page('![一](figure.svg#detail)\n![二](figure.svg#svgView(viewBox(0,0,10,10)))\n![三](figure.svg)\n'),
+    html,
+    '/r',
+    host,
+    createImageLedger(),
+  )
+
+  // Assert
+  const embedded = `data:image/svg+xml;base64,${toBase64(svg)}`
+  expect(result).toEqual({
+    html: `<p><img src="${embedded}#detail"><img src="${embedded}#svgView(viewBox(0,0,10,10))"><img src="${embedded}"></p>`,
+    diagnostics: [],
+  })
+  expect(host.asked).toEqual(['/r/pages/figure.svg'])
+})
+
+test('a drawing written into the page as data with a view after it is embedded with that view, where it was refused as undecodable', async () => {
+  // Arrange
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><view id="detail" viewBox="10 0 10 10"/></svg>'
+  const html = `<p><img src="data:image/svg+xml;base64,${toBase64(svg)}#detail"></p>`
+
+  // Act
+  const result = await embedImages(page('本文\n'), html, '/r', hostWithFiles({}), createImageLedger())
+
+  // Assert
+  expect(result).toEqual({
+    html: `<p><img src="data:image/svg+xml;base64,${toBase64(svg)}#detail"></p>`,
+    diagnostics: [],
+  })
+})
+
+test('a fragment that is no view, and any fragment of a raster picture, stays behind: the embedded picture is its checked bytes alone', async () => {
+  // Arrange
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><rect width="20" height="10"/></svg>'
+  const png = bytesToBase64(pngWith([]))
+  const host = hostWithFiles({ '/r/pages/figure.svg': toBase64(svg), '/r/pages/shot.png': png })
+  const html = '<p><img src="figure.svg#a b&quot;onload=&quot;x"><img src="shot.png#detail"></p>'
+
+  // Act
+  const result = await embedImages(page('本文\n'), html, '/r', host, createImageLedger())
+
+  // Assert
+  expect(result).toEqual({
+    html: `<p><img src="data:image/svg+xml;base64,${toBase64(svg)}"><img src="data:image/png;base64,${png}"></p>`,
+    diagnostics: [],
+  })
+})
