@@ -77,6 +77,24 @@ pointer_moves_meanwhile() {
   "$@"
 }
 
+# The pointer moved to $DW_CHECK_OTHER while dw explain waits for its turn at the panel: after its
+# first look at the record, before it holds the explainer's lock (the gate runs in between). Then "$@"
+pointer_moves_at_the_gate() {
+  gate() { printf '%s' "$DW_CHECK_OTHER" > "$DW_HOME/record_dir"; }
+  "$@"
+}
+
+# The pointer moved to $DW_CHECK_OTHER once dw explain has built its page, before the page is saved
+# in the record. Then "$@"
+pointer_moves_once_built() {
+  eval "$(declare -f explain_build | sed '1s/^explain_build/dw_explain_build/')"
+  explain_build() {
+    dw_explain_build "$@" || return $?
+    printf '%s' "$DW_CHECK_OTHER" > "$DW_HOME/record_dir"
+  }
+  "$@"
+}
+
 # mktemp as it is when no scratch file or folder can be made (a full disk): it fails and names none.
 # Then "$@"
 without_scratch() {
@@ -1118,6 +1136,16 @@ if [ "$code" = 1 ] && grep -q 'which is not the one being recorded now' <<< "$ou
 else
   fail "retry after another record took over (exit $code: $out): took-over [$(ls "$RECORDS/took-over/pages" | tr '\n' ' ')]"
 fi
+# The same when the other record takes over after the command's first look, while it waits for its
+# turn at the panel: it looks again once it holds the explainer's lock, before anything changes
+eval "DW_CHECK_OTHER=\"\$RECORDS/took-over\" in_dw pointer_moves_at_the_gate cmd_explain $retry"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+if [ "$code" = 1 ] && grep -q 'which is not the one being recorded now' <<< "$out" && [ -z "$(ls "$RECORDS/took-over/pages")" ] \
+  && [ "$(ls "$dir/pages" | tr '\n' ' ')" = "$before" ] && [ "$(jq '.pages | length' "$DW_HOME/explain/index.json")" = 1 ]; then
+  pass "the retry for a record changes nothing when another record takes over while it waits for the panel"
+else
+  fail "retry while another record takes over (exit $code: $out): took-over [$(ls "$RECORDS/took-over/pages" | tr '\n' ' ')], pages [$(ls "$dir/pages" | tr '\n' ' ')]"
+fi
 # The command given records the page shown, without adding another to the panel
 eval "in_dw cmd_explain $retry"
 if [ "$(jq '.pages | length' "$DW_HOME/explain/index.json")" = 1 ] \
@@ -1125,6 +1153,16 @@ if [ "$(jq '.pages | length' "$DW_HOME/explain/index.json")" = 1 ] \
   pass "the retry dw explain gives records page 1 in place: the panel still has one page"
 else
   fail "retry of the record (exit $code: $out): $(ls "$dir/pages" | tr '\n' ' ')"
+fi
+# A page goes into the record that was being recorded when dw explain took its turn at the panel, and
+# its journal line with it, whatever the pointer says once the page is built (a dw start elsewhere)
+printf '# 建てている間\n\n本文\n' > "$scratch/meanwhile.md"
+DW_CHECK_OTHER="$RECORDS/took-over" in_dw pointer_moves_once_built cmd_explain "$scratch/meanwhile.md"
+if [ "$(ls "$dir/pages" | tr '\n' ' ')" = "01-it's.md 02-建てている間.md sections.tsv " ] && [ -z "$(ls "$RECORDS/took-over/pages")" ] \
+  && grep -q '解説 2「建てている間」' "$dir/journal.md" && [ ! -e "$RECORDS/took-over/journal.md" ]; then
+  pass "a page is saved in the record dw explain read under the panel's lock, its journal line too, though the pointer moved meanwhile"
+else
+  fail "pointer moved while a page was built (exit $code: $out): pages [$(ls "$dir/pages" | tr '\n' ' ')], took-over [$(ls -A "$RECORDS/took-over" "$RECORDS/took-over/pages" | tr '\n' ' ')]"
 fi
 rm -f "$DW_HOME/record_dir"
 rm -rf "$DW_HOME/explain"

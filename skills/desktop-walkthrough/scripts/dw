@@ -296,6 +296,14 @@ journal() {
   local dir
   dir=$(record_dir)
   [ -n "$dir" ] || return 0
+  journal_to "$dir" "$@"
+}
+
+# One line in the journal of the record in DIR: for a writer that goes by the record it read once
+# (record_page), whatever the pointer to the running walkthrough's record says by then
+journal_to() {
+  local dir="$1"
+  shift
   # A journal that is a link (or no plain file) is not written through: the line would land in another file
   journal_writable "$dir" || return 0
   printf -- '- %s %s\n' "$(date +%H:%M:%S)" "$*" >> "$dir/journal.md"
@@ -589,8 +597,9 @@ title_slug() {
 # Keep an explainer page in the record as pages/NN-title.md and rebuild the handbook. GIVEN is the
 # title given with --title ("" when the title came from the page), kept so resume and handout show it.
 # A fifth argument "quiet" skips the journal line (pages added to a record after the fact). A sixth
-# names the record's folder: dw record saves into the record it named, whatever the pointer to the
-# running walkthrough's record says by then; without it, that record is the one
+# names the record's folder: dw record saves into the record it named, and dw explain into the one
+# it read under the explainer's lock, whatever the pointer to the running walkthrough's record says
+# by then; without it (or empty), that record is the one
 record_page() {
   local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0
   dir="${6:-}"
@@ -752,7 +761,8 @@ record_page() {
   fi
   record_handbook "$dir"
   release_lock 8
-  [ "$quiet" = quiet ] || journal "📖 解説 ${n}「${title}」 → pages/$nn-${slug}.md"
+  # In the journal of the record the page went into
+  [ "$quiet" = quiet ] || journal_to "$dir" "📖 解説 ${n}「${title}」 → pages/$nn-${slug}.md"
 }
 
 # Empty the sections.tsv of the record in DIR (an index without rows): staged beside it and renamed
@@ -1587,7 +1597,7 @@ explain_build() {
 # Show a long explanation as a page in the HUD's explainer panel. Pages are numbered and kept, so the
 # user can page back; --replace rewrites the newest page (to fix a diagram) instead of adding one.
 cmd_explain() {
-  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running
+  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running taken_over
   while [ $# -gt 0 ]; do
     case "$1" in
       --title)   title="${2:?--title needs a value}"; shift 2 ;;
@@ -1668,12 +1678,12 @@ cmd_explain() {
   # --record NAME, as the retry dw prints when a record could not keep a page: the page belongs to
   # that record, so the command goes on only while it is still the one being recorded. Run after
   # another walkthrough took over, it would otherwise save that walkthrough's page of the same
-  # number, or this page into the other record
+  # number, or this page into the other record. Looked at here, before the panel is even started,
+  # and again under the explainer's lock (below), where the answer can no longer change
   if [ -n "$bound" ]; then
+    taken_over="--record: this page belongs to the record $(shell_word "$bound"), which is not the one being recorded now: nothing changed"
     running=$(record_dir)
-    if [ -z "$running" ] || [ "$(basename "$running")" != "$bound" ]; then
-      die "--record: this page belongs to the record $(shell_word "$bound"), which is not the one being recorded now: nothing changed"
-    fi
+    if [ -z "$running" ] || [ "$(basename "$running")" != "$bound" ]; then die "$taken_over"; fi
   fi
   if [ -z "$src" ] && [ -n "$request" ]; then
     mkdir -p "$EXPLAIN"; printf '%s' "$request" > "$EXPLAIN/visibility-request"
@@ -1715,6 +1725,16 @@ cmd_explain() {
   # From the page's number to its place in the record, one writer at a time: two calls at once would
   # take the same number and overwrite each other's page
   hold_lock "$EXPLAIN/.dw-lock" 7 || exit 1
+  # The record this page goes into, read once under the lock (dw record names, renames and points at
+  # a record under it too): the page is saved there whatever the pointer says once it is built (a
+  # dw start in another terminal moves it). With --record it is still the record the page belongs
+  # to, or nothing changes: the look before the lock could be out of date by now
+  running=$(record_dir)
+  if [ -n "$bound" ] && { [ -z "$running" ] || [ "$(basename "$running")" != "$bound" ]; }; then
+    release_lock 7
+    rm -f "$staged"
+    die "$taken_over"
+  fi
   [ -f "$EXPLAIN/index.json" ] || printf '{"current":0,"pages":[]}\n' > "$EXPLAIN/index.json"
   n=$(jq -r '.current // 0' "$EXPLAIN/index.json")
   shown="$n"
@@ -1749,11 +1769,12 @@ cmd_explain() {
   fi
   printf '%s %s\n' "$(date +%H:%M:%S)" "explain: page $n ${title}" >> "$DW_HOME/narration.log"
   # The page is shown either way; a record that could not keep it is said, never passed over
-  if ! record_page "$n" "$title" "$md" "$given"; then
+  if ! record_page "$n" "$title" "$md" "$given" "" "$running"; then
     release_lock 7
     # Running the same command again would add another page: the retry rewrites this one in place,
-    # and only while this record is still the one being recorded (--record)
-    retry="dw explain $(shell_word "$md") --page $n --record $(shell_word "$(basename "$(record_dir)")")"
+    # and only while this record is still the one being recorded (--record). The record is the one
+    # the page was to go into; one that started only after the lock was taken is read now
+    retry="dw explain $(shell_word "$md") --page $n --record $(shell_word "$(basename "${running:-$(record_dir)}")")"
     [ -n "$given" ] && retry="$retry --title $(shell_word "$given")"
     echo "explainer: page $n is shown, but the record could not keep it (see above): record it with: $retry"
     return 1
