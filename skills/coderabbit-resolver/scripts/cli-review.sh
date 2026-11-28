@@ -7,7 +7,9 @@
 # Example: bash cli-review.sh laststance corelive 17
 #
 # Review mode runs, in the current git checkout of the PR head:
-#   coderabbit review --agent --committed --base-commit <merge base with origin/<PR base>>
+#   coderabbit review --agent --committed --base-commit <merge base with origin/<PR base>> --fresh
+# (--fresh: every pass reads the files again; without it a later pass on the same checkout may reuse
+# the earlier run's result and report 0 findings for commits it never read)
 # and saves the whole event stream (JSON Lines: finding, review_context, status,
 # heartbeat, complete, error) to
 #   ${CR_CLI_LOG_DIR:-~/.local/state/coderabbit-resolver}/<owner>/<repo>/pr<N>-<sha12>-<UTC time>.jsonl
@@ -30,11 +32,13 @@
 #          Exit 5 when the CLI is not installed or not signed in (fall back to wait-for-ratelimit.sh)
 #          Exit 6 when the CLI refused the review over its own rate limit or quota
 #                 (fall back to wait-for-ratelimit.sh)
-#          Exit 7 on any other CLI error (scope too large, network, no complete event)
+#          Exit 7 on any other CLI error (scope too large, network, no complete event), and when
+#                 the run reused an earlier result instead of reading the files ("reused": true)
 #          Verify mode:
-#          Exit 0 when <log> is a completed run with exactly [accepted_findings]
-#                 findings (default 0) on <head_sha>, or, when accepted_findings > 0,
-#                 on an ancestor of <head_sha> (the newer commits being the fixes)
+#          Exit 0 when <log> is a completed run that read the files (not a reused
+#                 result) with exactly [accepted_findings] findings (default 0) on
+#                 <head_sha>, or, when accepted_findings > 0, on an ancestor of
+#                 <head_sha> (the newer commits being the fixes)
 #          Exit 1 otherwise
 #
 # Environment:
@@ -59,6 +63,13 @@ events() {
 # Status of the last complete event, or nothing when the run never completed.
 complete_status() {
   events "$1" complete | tail -1 | jq -r '.status // "completed"'
+}
+
+# Whether the run reused the result of an earlier one on this checkout instead of reading the
+# files: its complete event says so ("reused": true, "No fresh detailed file review was performed").
+# Such a run reports 0 findings for commits nobody read, so it is no review of them.
+reused_run() {
+  [ "$(events "$1" complete | tail -1 | jq -r '.reused // false')" = "true" ]
 }
 
 # Findings in a log: the larger of the streamed finding events and the complete
@@ -99,6 +110,10 @@ verify() {
   # A complete event with no status, "completed" or "review_completed" is a finished review.
   if [ "$errors" -gt 0 ] || ! [[ "$status" =~ ^(review_)?completed?$ ]]; then
     echo "  The log is not a completed review."
+    return 1
+  fi
+  if reused_run "$log"; then
+    echo "  The run reused an earlier result and read no file again: it is no review of this commit. Review HEAD again (cli-review.sh runs with --fresh)."
     return 1
   fi
   if [ "$found" -ne "$accept" ]; then
@@ -190,7 +205,7 @@ jq -nc --arg owner "$OWNER" --arg repo "$REPO" --arg pr "$PR_NUMBER" \
 echo "Reviewing PR #$PR_NUMBER at ${PR_HEAD:0:12} against origin/$BASE (merge base ${BASE_COMMIT:0:12}) with the CodeRabbit CLI."
 echo "This takes a few minutes. Log: $LOG"
 CLI_EXIT=0
-"$CLI" review --agent --committed --base-commit "$BASE_COMMIT" >>"$LOG" 2>"$LOG.stderr" || CLI_EXIT=$?
+"$CLI" review --agent --committed --base-commit "$BASE_COMMIT" --fresh >>"$LOG" 2>"$LOG.stderr" || CLI_EXIT=$?
 
 # 5. Summarize, and pick the exit code.
 ERRORS=$(events "$LOG" error)
@@ -225,6 +240,11 @@ fi
 if ! [[ "$STATUS" =~ ^(review_)?completed?$ ]]; then
   echo ""
   echo "The CLI finished with status \"$STATUS\", which is not a completed review. Log: $LOG"
+  exit 7
+fi
+if reused_run "$LOG"; then
+  echo ""
+  echo "The CLI reused an earlier result and read no file again (\"reused\": true), so this run is no review of ${PR_HEAD:0:12}. Log: $LOG"
   exit 7
 fi
 

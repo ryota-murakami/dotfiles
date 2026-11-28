@@ -79,6 +79,10 @@ MISMATCH = fixture("mismatch.jsonl", [meta(OTHER), done(0)])
 ANCESTOR = fixture("ancestor.jsonl", [meta(PARENT), finding(1), done(1)])
 NOT_ANCESTOR = fixture("notancestor-f1.jsonl", [meta(OTHER), finding(1), done(1)])
 FAILED = fixture("status-other.jsonl", [meta(HEAD), {"type": "complete", "status": "review_failed", "findings": 0}])
+# A later pass that reused the earlier run's result: completed, 0 findings, and no file read again
+REUSED = fixture("reused.jsonl", [meta(HEAD), {"type": "status", "phase": "setting_up"},
+                                  {"type": "complete", "status": "review_completed", "findings": 0, "reused": True,
+                                   "message": "No fresh detailed file review was performed in this run."}])
 REPORTED_MORE = fixture("reported-more.jsonl", [meta(HEAD), finding(1), done(3)])
 NOSTATUS = fixture("nostatus.jsonl", [meta(HEAD), {"type": "complete"}])
 ARRAY = fixture("array-findings.jsonl", [meta(HEAD), {"type": "complete", "status": "completed", "findings": [{"a": 1}, {"b": 2}]}])
@@ -141,6 +145,7 @@ run("verify: accepted finding fixed in a newer commit", V + [ANCESTOR, HEAD, "1"
 run("verify: ancestor review with its finding unaccepted", V + [ANCESTOR, HEAD, "0"], 1)
 run("verify: accepted finding on a non-ancestor", V + [NOT_ANCESTOR, HEAD, "1"], 1, contains=["Review HEAD again"])
 run("verify: failed status", V + [FAILED, HEAD], 1, contains=["status=review_failed"])
+run("verify: a run that reused an earlier result is no review", V + [REUSED, HEAD], 1, contains=["reused an earlier result"])
 run("verify: complete count above streamed findings", V + [REPORTED_MORE, HEAD, "1"], 1, contains=["findings=3"])
 run("verify: complete count honoured", V + [REPORTED_MORE, HEAD, "3"], 0)
 run("verify: complete event without status", V + [NOSTATUS, HEAD], 0)
@@ -169,8 +174,8 @@ with open(log + ".stderr") as f:
     stderr = f.read()
 check("review: log starts with resolver_meta for HEAD",
       first["type"] == "resolver_meta" and first["head"] == HEAD and first["pr"] == 1 and first["base"] == "main", first)
-check("review: CLI ran with --agent --committed --base-commit <merge base>",
-      f"review --agent --committed --base-commit {HEAD}" in stderr, stderr)
+check("review: CLI ran with --agent --committed --base-commit <merge base> --fresh",
+      f"review --agent --committed --base-commit {HEAD} --fresh" in stderr, stderr)
 run("verify: the 0-finding log it wrote", V + [log, HEAD], 0)
 run("review: 2 findings", [CR, "o", "r", "1"], 4, env={**FAKE, "FAKE_MODE": "findings"},
     contains=["#1 [major] src/a.ts: Guard against null.", "#2 [minor] src/b.ts: Rename x to count", "CR_CLI_ACCEPT=<n>"])
@@ -182,6 +187,9 @@ run("review: CLI rate limited (stderr only)", [CR, "o", "r", "1"], 6, env={**FAK
 run("review: signed out mid-run (stderr only)", [CR, "o", "r", "1"], 5, env={**FAKE, "FAKE_MODE": "stderr-auth"})
 run("review: CLI crash", [CR, "o", "r", "1"], 7, env={**FAKE, "FAKE_MODE": "crash"}, contains=["without a complete event", "boom"])
 run("review: failed status", [CR, "o", "r", "1"], 7, env={**FAKE, "FAKE_MODE": "failed"}, contains=["not a completed review"])
+run("review: a run that reused an earlier result is no review", [CR, "o", "r", "1"], 7, env={**FAKE, "FAKE_MODE": "reused"},
+    contains=["reused an earlier result", "is no review of"], absent=["Gate: CR_CLI_LOG="])
+run("verify: the reused log it wrote is refused", V + [newest_log(), HEAD], 1, contains=["reused an earlier result"])
 
 # check-ci-status.sh: the CR_CLI_LOG branch
 C = [os.path.join(S, "check-ci-status.sh"), "o", "r", "1", "20"]
@@ -192,6 +200,8 @@ run("gate: rate limited, clean CLI log on HEAD", C, 0, env={"CR_CLI_LOG": OK0}, 
 run("gate: rate limited, CLI findings not accepted", C, 3, env={"CR_CLI_LOG": F2}, contains=["Not merge-ready"])
 run("gate: rate limited, CLI findings accepted", C, 0, env={"CR_CLI_LOG": F2, "CR_CLI_ACCEPT": "2"})
 run("gate: rate limited, CLI log for another commit", C, 3, env={"CR_CLI_LOG": MISMATCH})
+run("gate: rate limited, CLI log of a run that reused an earlier result", C, 3, env={"CR_CLI_LOG": REUSED},
+    contains=["reused an earlier result", "Not merge-ready"])
 run("gate: real review on HEAD ignores the CLI log", C, 0,
     env={"FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": WALKTHROUGH, "CR_CLI_LOG": MISMATCH},
     contains=["real review ran", "left 1 review(s)", "All checks passed."])

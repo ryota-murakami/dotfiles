@@ -1,0 +1,47 @@
+name: coderabbit-resolver
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - skills/coderabbit-resolver/**
+      - .github/workflows/coderabbit-resolver.yml
+  pull_request:
+    branches: [master]
+    paths:
+      - skills/coderabbit-resolver/**
+      - .github/workflows/coderabbit-resolver.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coderabbit-resolver-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: skills/coderabbit-resolver
+
+jobs:
+  shell:
+    name: Resolver scripts (shellcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: shellcheck
+        run: shellcheck -S warning scripts/*.sh tests/bin/*
+
+  tests:
+    name: Resolver tests (bash 3.2)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # The merge gate's own scripts: without this run a change to them has no CI at all, and the
+      # gate they implement lets no pull request without CI through. They run under /bin/bash
+      # (bash 3.2 on macOS, the oldest the skill meets); fakes in tests/bin stand in for gh and the
+      # CodeRabbit CLI, so no review is spent and nothing reaches GitHub
+      - name: Tests
+        run: python3 tests/run_tests.py
