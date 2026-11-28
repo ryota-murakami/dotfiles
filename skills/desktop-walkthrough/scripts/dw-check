@@ -69,6 +69,14 @@ swapped_in_after_the_look() {
   "$@"
 }
 
+# The pointer to the running walkthrough's record moved to $DW_CHECK_OTHER while dw record looks at
+# its own record (a dw start in another terminal). Then "$@"
+pointer_moves_meanwhile() {
+  eval "$(declare -f record_has_page | sed '1s/^record_has_page/dw_record_has_page/')"
+  record_has_page() { printf '%s' "$DW_CHECK_OTHER" > "$DW_HOME/record_dir"; dw_record_has_page "$@"; }
+  "$@"
+}
+
 # mktemp as it is when no scratch file or folder can be made (a full disk): it fails and names none.
 # Then "$@"
 without_scratch() {
@@ -1039,10 +1047,23 @@ DW_LOCK_WAIT=1 in_dw cmd_explain "$scratch/waiting.md" --title "it's"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 retry=$(sed -n 's/.*record it with: dw explain //p' <<< "$out")
 if [ "$code" = 1 ] && grep -q 'the record could not keep it' <<< "$out" \
-  && [ "$retry" = "'$DW_HOME/explain/pages/001.md' --page 1 --title 'it'\\''s'" ]; then
-  pass "a page the record cannot keep is said, with the command that records that page (its title kept)"
+  && [ "$retry" = "'$DW_HOME/explain/pages/001.md' --page 1 --record '$(basename "$dir")' --title 'it'\\''s'" ]; then
+  pass "a page the record cannot keep is said, with the command that records that page into that record (its title kept)"
 else
   fail "record failure after dw explain (exit $code: $out)"
+fi
+# The command is for that record: once another record is the one being recorded, it changes nothing
+# (it would save this page into the other record, or the other walkthrough's page of that number)
+mkdir -p "$RECORDS/took-over/pages"
+printf '%s' "$RECORDS/took-over" > "$DW_HOME/record_dir"
+before=$(ls "$dir/pages" | tr '\n' ' ')
+eval "in_dw cmd_explain $retry"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+if [ "$code" = 1 ] && grep -q 'which is not the one being recorded now' <<< "$out" && [ -z "$(ls "$RECORDS/took-over/pages")" ] \
+  && [ "$(ls "$dir/pages" | tr '\n' ' ')" = "$before" ]; then
+  pass "the retry for a record changes nothing once another record is the one being recorded"
+else
+  fail "retry after another record took over (exit $code: $out): took-over [$(ls "$RECORDS/took-over/pages" | tr '\n' ' ')]"
 fi
 # The command given records the page shown, without adding another to the panel
 eval "in_dw cmd_explain $retry"
@@ -1135,16 +1156,29 @@ else
 fi
 rm -f "$DW_HOME/record_dir"
 
-# dw record reads the panel's pages under the explainer's lock: while another dw shows a page again
-# it saves none (the title it read could be the earlier one), says so and fails
+# dw record takes the explainer's lock before it names, renames or points at a record: while another
+# dw holds it (it shows a page again, or names the record itself) nothing changes, and dw record
+# says so and fails
+printf '%s' "$RECORDS/backfill" > "$DW_HOME/record_dir"
 holder=$(hold_like_another_dw "$DW_HOME/explain/.dw-lock")
 DW_LOCK_WAIT=0 in_dw cmd_record serial
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
-if [ "$code" = 1 ] && grep -q '^recording: ' <<< "$out" && grep -q 'the pages of the panel could not be saved in the record yet' <<< "$out" \
-  && [ -z "$(ls "$RECORDS/serial/pages" 2>/dev/null)" ]; then
-  pass "dw record while another dw changes the panel saves no page under a title that may be stale, and says so"
+if [ "$code" = 1 ] && ! grep -q '^recording: ' <<< "$out" && grep -q 'the record was not named or started' <<< "$out" \
+  && [ ! -e "$RECORDS/serial" ] && [ -d "$RECORDS/backfill" ] && [ "$(cat "$DW_HOME/record_dir")" = "$RECORDS/backfill" ]; then
+  pass "dw record while another dw holds the panel names no record, renames none and leaves the pointer: it says so and fails"
 else
-  fail "backfill under the explainer lock (exit $code: $out): $(ls "$RECORDS/serial/pages" 2>&1 | tr '\n' ' ')"
+  fail "dw record under the explainer lock (exit $code: $out): pointer $(cat "$DW_HOME/record_dir" 2>&1), $(ls "$RECORDS" | tr '\n' ' ')"
+fi
+rm -f "$DW_HOME/record_dir"
+# The panel's pages go into the record dw record named, whatever the pointer says by the time each is
+# saved (a dw start elsewhere moves it): here it moves to another record before the first page
+mkdir -p "$RECORDS/elsewhere/pages"
+DW_CHECK_OTHER="$RECORDS/elsewhere" in_dw pointer_moves_meanwhile cmd_record named-here
+if [ "$code" = 0 ] && [ "$(ls "$RECORDS/named-here/pages" | tr '\n' ' ')" = "01-一枚目.md 02-二枚目.md sections.tsv " ] \
+  && [ -z "$(ls "$RECORDS/elsewhere/pages")" ]; then
+  pass "dw record saves the panel's pages into the record it named, not the one the pointer moved to meanwhile"
+else
+  fail "pointer moved during dw record (exit $code: $out): named-here [$(ls "$RECORDS/named-here/pages" 2>&1 | tr '\n' ' ')] elsewhere [$(ls "$RECORDS/elsewhere/pages" 2>&1 | tr '\n' ' ')]"
 fi
 rm -f "$DW_HOME/record_dir"
 
