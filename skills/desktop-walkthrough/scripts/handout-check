@@ -1466,12 +1466,31 @@ handout_input "$RECORDS/direct" "$scratch/logkeep.html" "$scratch/logkeep-explai
 log_file=$(jq -r '.log' "$scratch/logkeep.json")
 printf 'dw: before the renderer\n' > "$log_file"
 log_inode=$(/usr/bin/stat -f '%i' "$log_file")
-"$BIN" "$scratch/logkeep.json" "$DIST" > "$scratch/logkeep.out" 2>> "$log_file"
-if [ "$(/usr/bin/stat -f '%i' "$log_file")" = "$log_inode" ] && grep -q '^dw: before the renderer$' "$log_file" \
+# Under a deadline like every other run of the renderer: one that stalls is ended and said as a
+# timeout of the harness, apart from what the case checks, instead of holding the whole suite
+"$BIN" "$scratch/logkeep.json" "$DIST" > "$scratch/logkeep.out" 2>> "$log_file" &
+if ! wait_bounded $! 120; then
+  fail "renderer log kept: the renderer still ran after its deadline and was ended (harness timeout)"
+elif [ "$(/usr/bin/stat -f '%i' "$log_file")" = "$log_inode" ] && grep -q '^dw: before the renderer$' "$log_file" \
   && [ "$(wc -l < "$log_file")" -gt 1 ]; then
   pass "the renderer adds to the log dw sends its standard error to, so nothing written there is lost"
 else
   fail "renderer log kept (inode $log_inode → $(/usr/bin/stat -f '%i' "$log_file")): $(head -3 "$log_file")"
+fi
+
+# A page whose web content process ends while it renders (a crash) stops the run with HANDOUT_RENDERER
+# and the page's number, and nothing is published. limits.endPageProcessAt (test only) ends the
+# process as that page starts to load; WebKit tells the run as it tells of a crash
+handout_input "$RECORDS/direct" "$scratch/crashed.html" "$scratch/crashed-explain" "$scratch/crashed-plain.json"
+jq '.limits.endPageProcessAt = 2' "$scratch/crashed-plain.json" > "$scratch/crashed.json"
+render_bounded 120 "$scratch/crashed.json" "$DIST"
+if timed_out "web content process ended"; then
+  :
+elif jq -e '.ok == false and (.diagnostics[0] | .code == "HANDOUT_RENDERER" and .page == 2 and (.message | test("the web content process of page 2 ended")))' <<< "$result" > /dev/null \
+  && [ ! -e "$scratch/crashed.html" ]; then
+  pass "a page whose web content process ends while it renders stops with HANDOUT_RENDERER and its number: nothing is published"
+else
+  fail "web content process ended: $result"
 fi
 
 # An earlier Handout whose content could not be read first (larger than the digest's limit, set to
