@@ -636,6 +636,59 @@ if [ "$code" = 0 ] && [ -f "$dir/pages/01-一枚目.md" ] && [ ! -L "$dir/pages/
 else
   fail "page replacing a link (exit $code: $out): $(ls -l "$dir/pages" | tr '\n' ' ')"
 fi
+# Bits hold no access control list. A page whose earlier file others read by its bits (644) while a
+# list kept one account out would be readable by that account once replaced: the new file is its
+# owner's alone instead, without a list, and dw says what was left behind
+dir=$(two_page_record page-acl)
+chmod 644 "$dir/pages/01-一枚目.md"
+chmod +a "nobody deny read" "$dir/pages/01-一枚目.md"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+in_dw record_page 1 "一枚目" "$scratch/panel-source.md" "" quiet
+if [ "$code" = 0 ] && [ "$(/usr/bin/stat -f %Lp "$dir/pages/01-一枚目.md")" = 600 ] \
+  && [ -z "$(/bin/ls -le "$dir/pages/01-一枚目.md" | tail -n +2)" ] && grep -q "page 1: .* the new file is its owner's alone" <<< "$out"; then
+  pass "a page whose earlier file kept an account out by an access control list is its owner's alone once shown again, and dw says so"
+else
+  fail "page whose earlier file had a list (exit $code: $out): $(/bin/ls -le "$dir/pages" | tr '\n' ' ')"
+fi
+# Nor do bits name a group: a page its own group read (640) would be readable by the folder's group
+# once replaced, which is another one
+dir=$(two_page_record page-group)
+folder_group=$(/usr/bin/stat -f %g "$dir/pages")
+other_group=""
+for group in $(id -G); do
+  if [ "$group" != "$folder_group" ]; then other_group="$group"; break; fi
+done
+chmod 640 "$dir/pages/01-一枚目.md"
+chgrp "$other_group" "$dir/pages/01-一枚目.md"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+in_dw record_page 1 "一枚目" "$scratch/panel-source.md" "" quiet
+if [ "$code" = 0 ] && [ "$(/usr/bin/stat -f '%Lp %g' "$dir/pages/01-一枚目.md")" = "600 $folder_group" ] \
+  && grep -q "page 1: .* the new file is its owner's alone" <<< "$out"; then
+  pass "a page whose earlier file belonged to another group is its owner's alone once shown again: its bits named that group"
+else
+  fail "page whose earlier file had another group, $other_group not $folder_group (exit $code: $out): $(/usr/bin/stat -f '%Lp %g' "$dir/pages/01-一枚目.md" 2>&1)"
+fi
+# A list the folder hands down to every file in it is the new file's too: the bits mean the same as
+# before, and are kept. A page whose list was taken off there to keep it private stays private,
+# without a list, and nothing is said: nothing of it was left behind
+dir=$(two_page_record page-acl-handed-down)
+chmod +a "nobody deny read,file_inherit" "$dir/pages"
+rm -f "$dir/pages/01-一枚目.md" "$dir/pages/02-二枚目.md"
+printf '# 一枚目\n\n本文 1\n' > "$dir/pages/01-一枚目.md"
+printf '# 二枚目\n\n本文 2\n' > "$dir/pages/02-二枚目.md"
+chmod 644 "$dir/pages/01-一枚目.md"
+chmod 600 "$dir/pages/02-二枚目.md"
+chmod -N "$dir/pages/02-二枚目.md"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+in_dw record_page 1 "一枚目" "$scratch/panel-source.md" "" quiet
+shared_page="$code/$(/usr/bin/stat -f %Lp "$dir/pages/01-一枚目.md" 2>&1)/$(/bin/ls -le "$dir/pages/01-一枚目.md" | tail -n +2)/$out"
+in_dw record_page 2 "二枚目" "$scratch/panel-source.md" "" quiet
+if [ "$shared_page" = "0/644/ 0: user:nobody inherited deny read/" ] && [ "$code" = 0 ] && [ -z "$out" ] \
+  && [ "$(/usr/bin/stat -f %Lp "$dir/pages/02-二枚目.md")" = 600 ] && [ -z "$(/bin/ls -le "$dir/pages/02-二枚目.md" | tail -n +2)" ]; then
+  pass "a list handed down by the folder is the new page's too, so its bits are kept; a page made private there stays private, quietly"
+else
+  fail "pages in a folder that hands a list down (shared: $shared_page; private: exit $code: $out): $(/bin/ls -le "$dir/pages" | tr '\n' ' ')"
+fi
 # When the bits of the page it replaces cannot be read (stat fails), the save stops too: the usual
 # bits are for a new page only, and this one may be private
 dir=$(two_page_record page-mode-unread)
