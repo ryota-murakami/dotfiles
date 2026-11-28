@@ -26,6 +26,10 @@ capture() {
   # it calls (explain_filter, …). The baseline is what dw builds, not a copy of that code. (A file,
   # not "source <(…)", which bash 3.2 reads as empty)
   sed '/^case "\${1:-}" in$/,$d' scripts/dw > "$tmp/dwlib"
+  # dw makes its state folders as it is loaded: for a capture they are scratch ones, never the real
+  # state and config of whoever runs it (read by dw's code sourced below)
+  # shellcheck disable=SC2034
+  DW_HOME="$tmp/state" DW_CONFIG="$tmp/config"
   # shellcheck source=/dev/null
   source "$tmp/dwlib"
   EXPLAIN="$tmp/explain"
