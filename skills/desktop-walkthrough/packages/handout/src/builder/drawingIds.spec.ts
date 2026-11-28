@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { ownDrawingIds } from './drawingIds'
+import { idsOf, ownDrawingIds } from './drawingIds'
 
 const page = (n: number) => ({ n, title: '図', section: '', markdown: '', built: `pages/00${n}.html` })
 
@@ -224,10 +224,12 @@ test('a link written with percent escapes still reaches its part: an escaped let
 })
 
 test('an attribute whose text only looks like CSS stays exactly as written', () => {
-  // Arrange: a Windows path whose last folder is spelled url(…), and a url() inside a CSS comment and inside a string
+  // Arrange: a label and a title that explain the reference, a Windows path, and a url() inside a
+  // CSS comment and inside a string
   const drawing =
     '<svg><linearGradient id="paint0"></linearGradient>' +
-    '<rect data-source="C:\\figures\\url(#paint0)" style="/* url(#paint0) */ content: \'url(#paint0)\'"></rect></svg>'
+    '<rect aria-label="Use url(#paint0)" title="url(#paint0) で塗る" data-source="C:\\figures\\url(#paint0)"' +
+    ' fill="url(#paint0)" style="/* url(#paint0) */ content: \'url(#paint0)\'"></rect></svg>'
 
   // Act
   const named = ownDrawingIds(page(2), drawing)
@@ -235,6 +237,34 @@ test('an attribute whose text only looks like CSS stays exactly as written', () 
   // Assert
   expect(named).toBe(
     '<svg><linearGradient id="p2-s1-paint0"></linearGradient>' +
-      '<rect data-source="C:\\figures\\url(#paint0)" style="/* url(#paint0) */ content: \'url(#paint0)\'"></rect></svg>',
+      '<rect aria-label="Use url(#paint0)" title="url(#paint0) で塗る" data-source="C:\\figures\\url(#paint0)"' +
+      ' fill="url(#p2-s1-paint0)" style="/* url(#paint0) */ content: \'url(#paint0)\'"></rect></svg>',
   )
+})
+
+test('a part is never given an id another page holds: the pages of a Handout share one document', () => {
+  // Arrange: page 1's text holds the very id page 2's gradient would be renamed to
+  const firstPage = '<p id="p2-s1-paint0">本文</p>'
+  const secondPage =
+    '<svg><linearGradient id="paint0"></linearGradient><rect fill="url(#paint0)"></rect></svg>'
+  const taken = new Set([...idsOf(firstPage), ...idsOf(secondPage)])
+
+  // Act
+  const named = ownDrawingIds(page(2), secondPage, taken)
+
+  // Assert
+  expect(named).toBe(
+    '<svg><linearGradient id="p2-s1-paint0-2"></linearGradient><rect fill="url(#p2-s1-paint0-2)"></rect></svg>',
+  )
+})
+
+test('the ids of a page are read as written, in order, without the empty ones', () => {
+  // Arrange
+  const content = '<h2 id="setup">準備</h2><p id="">本文</p><svg id="figure"><rect id="box"></rect></svg>'
+
+  // Act
+  const ids = idsOf(content)
+
+  // Assert
+  expect(ids).toEqual(['setup', 'figure', 'box'])
 })
