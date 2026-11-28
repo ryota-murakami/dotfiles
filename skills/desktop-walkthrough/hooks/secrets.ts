@@ -104,7 +104,8 @@ const anyCase = (word: string) =>
  * One shape a secret takes in text: its name, its pattern, and what is shown in its place (`$1`, `$2`
  * are the pattern's groups). A fourth element, when there is one, is asked about each match (the
  * whole match first, then its groups) and may say it is no secret after all: what a pattern alone
- * cannot tell, such as what a value decodes to.
+ * cannot tell, such as what a value decodes to, or can tell only by reading a long run again from
+ * every place a match could start (whether a key holds a digit).
  */
 type SecretPattern = readonly [
   name: string,
@@ -165,11 +166,15 @@ const SECRET_PATTERNS: ReadonlyArray<SecretPattern> = [
     `$1${MASK}`,
   ],
   // API keys known by a prefix whose body also has `-` and `_`: OpenAI, Anthropic, GitHub fine-grained,
-  // GitLab, Slack, 1Password service accounts, Sentry, Figma
+  // GitLab, Slack, 1Password service accounts, Sentry, Figma. A key has a digit somewhere in its body;
+  // letters and dashes alone (`sk-learn-…`) are prose. The digit is looked for in the body once it is
+  // matched, not ahead of it: a look ahead has to stop somewhere (it stopped after 256 characters, and
+  // a longer key went unseen), or else read a long run again from every `sk-` in it
   [
     'prefixed-api-key-with-dashes',
-    /\b(sk-(?:ant-|proj-|svcacct-)?|github_pat_|glpat-|xox[abeprs]-|ops_eyJ|sntry[su]_|figd_)(?=[A-Za-z0-9_-]{0,1024}\d)[A-Za-z0-9_-]{20,}/g,
+    /\b(sk-(?:ant-|proj-|svcacct-)?|github_pat_|glpat-|xox[abeprs]-|ops_eyJ|sntry[su]_|figd_)([A-Za-z0-9_-]{20,})/g,
     `$1${MASK}`,
+    (groups) => /\d/.test(groups[2] ?? ''),
   ],
   // Keys whose prefix is short, so the whole shape is asked for: Google API keys, Google OAuth access
   // tokens, SendGrid keys (two parts), Resend keys (two parts)
@@ -196,8 +201,10 @@ const SECRET_PATTERNS: ReadonlyArray<SecretPattern> = [
     ),
     `$1${MASK}`,
   ],
-  // The password of a connection string: `scheme://user:password@host`
-  ['connection-string-password', new RegExp(`(\\b[a-z][a-z0-9+.-]{0,63}:\\/\\/[^\\s:@/]+:)${REFERENCE}${mixed('[^\\s@/]')}[^\\s@/]{8,}(@)`, 'gi'), `$1${MASK}$2`],
+  // The password of a connection string: `scheme://user:password@host`. The scheme is read up to 32
+  // characters, on purpose: the ones that carry a password are far shorter (`postgresql+psycopg2`,
+  // `mongodb+srv`), and every character more is read again at each boundary of a long dotted run
+  ['connection-string-password', new RegExp(`(\\b[a-z][a-z0-9+.-]{0,31}:\\/\\/[^\\s:@/]+:)${REFERENCE}${mixed('[^\\s@/]')}[^\\s@/]{8,}(@)`, 'gi'), `$1${MASK}$2`],
   // NAME=value where the name says secret, the value ending where the assignment does
   [
     'secret-variable',
