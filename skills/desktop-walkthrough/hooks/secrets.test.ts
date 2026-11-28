@@ -277,3 +277,43 @@ test('a text quoting thousands of keys reports each on its own line, in time tha
   // gstack-timing-ok: the bound is the contract; checking every earlier finding and re-splitting the prefix took about 10 s here
   expect(performance.now() - started).toBeLessThan(1500)
 })
+
+test('a short Basic credential of letters alone is found and masked when it decodes to user:password; a word of prose is not', () => {
+  // Arrange: base64 of `b:abga` is letters alone, without padding or two capitals close together
+  const credential = btoa('b:abga')
+  const trace = `> Authorization: Basic ${credential}\n> Accept: */*\nSee Authorization: Basic AuthData in the manual.`
+
+  // Act
+  const findings = findSecrets(trace)
+  const shown = maskSecrets(trace)
+
+  // Assert
+  expect(credential).toBe('YjphYmdh')
+  expect(findings).toEqual([{ pattern: 'authorization-header', index: 2, line: 1 }])
+  expect(shown).toBe('> Authorization: Basic •••\n> Accept: */*\nSee Authorization: Basic AuthData in the manual.')
+})
+
+test('the full stop that ends a sentence after a long credential stays readable', () => {
+  // Arrange
+  const token = ['abc123', 'x'.repeat(20), 'z9'].join('')
+  const text = `Send it as Bearer ${token}. Or as Authorization: Basic ${token}.`
+
+  // Act
+  const shown = maskSecrets(text)
+
+  // Assert
+  expect(shown).toBe('Send it as Bearer •••. Or as Authorization: Basic •••.')
+})
+
+test('a prefixed key whose first digit comes late, and a connection string with a long scheme name, are still masked', () => {
+  // Arrange: a digit after 300 letters (the look for one used to stop at 256), a scheme of 40 letters (it stopped at 32)
+  const lateDigitKey = ['sk-', 'a'.repeat(300), '7', 'b'.repeat(20)].join('')
+  const longScheme = `${'s'.repeat(40)}://user:${['pass', '1234', 'word'].join('')}@db.test/app`
+  const text = `key ${lateDigitKey}\nurl ${longScheme}`
+
+  // Act
+  const shown = maskSecrets(text)
+
+  // Assert
+  expect(shown).toBe(`key sk-•••\nurl ${'s'.repeat(40)}://user:•••@db.test/app`)
+})
