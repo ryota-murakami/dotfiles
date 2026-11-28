@@ -1396,6 +1396,21 @@ else
   fail "renderer log kept (inode $log_inode → $(/usr/bin/stat -f '%i' "$log_file")): $(head -3 "$log_file")"
 fi
 
+# A page whose web content process ends while it renders (a crash) stops the run with HANDOUT_RENDERER
+# and the page's number, and nothing is published. limits.endPageProcessAt (test only) ends the
+# process as that page starts to load; WebKit tells the run as it tells of a crash
+handout_input "$RECORDS/direct" "$scratch/crashed.html" "$scratch/crashed-explain" "$scratch/crashed-plain.json"
+jq '.limits.endPageProcessAt = 2' "$scratch/crashed-plain.json" > "$scratch/crashed.json"
+render_bounded 120 "$scratch/crashed.json" "$DIST"
+if timed_out "web content process ended"; then
+  :
+elif jq -e '.ok == false and (.diagnostics[0] | .code == "HANDOUT_RENDERER" and .page == 2 and (.message | test("the web content process of page 2 ended")))' <<< "$result" > /dev/null \
+  && [ ! -e "$scratch/crashed.html" ]; then
+  pass "a page whose web content process ends while it renders stops with HANDOUT_RENDERER and its number: nothing is published"
+else
+  fail "web content process ended: $result"
+fi
+
 # An earlier Handout whose content could not be read first (larger than the digest's limit, set to
 # 1 byte here, test only) cannot be told from a save: it is kept beside with its own warning
 handout_input "$RECORDS/direct" "$scratch/unread.html" "$scratch/unread-explain" "$scratch/unread.json"
