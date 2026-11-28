@@ -92,3 +92,17 @@ test('a page without a drawing of its own goes on exactly as it was', () => {
   // Assert
   expect(named).toBe(content)
 })
+
+test('a reference spelled URL(…) follows the new name too, and an empty id leaves href="#" alone', () => {
+  // Arrange
+  const drawing =
+    '<svg><linearGradient id="paint0"></linearGradient><g id=""></g><rect fill="URL(#paint0)"></rect><a href="#"><text>上へ</text></a></svg>'
+
+  // Act
+  const named = ownDrawingIds(page(6), drawing)
+
+  // Assert
+  expect(named).toBe(
+    '<svg><linearGradient id="p6-s1-paint0"></linearGradient><g id=""></g><rect fill="url(#p6-s1-paint0)"></rect><a href="#"><text>上へ</text></a></svg>',
+  )
+})
