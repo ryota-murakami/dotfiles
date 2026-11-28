@@ -268,3 +268,17 @@ test('the ids of a page are read as written, in order, without the empty ones', 
   // Assert
   expect(ids).toEqual(['setup', 'figure', 'box'])
 })
+
+test('an ARIA list that names no part of a drawing stays exactly as written, its spacing too', () => {
+  // Arrange: two ids of the text, a tab and a line break between them
+  const content =
+    '<p id="lead">前置き</p><p id="note">注記</p><div aria-labelledby="lead\t\n note"><svg><rect id="box"></rect></svg></div>'
+
+  // Act
+  const named = ownDrawingIds(page(4), content)
+
+  // Assert
+  expect(named).toBe(
+    '<p id="lead">前置き</p><p id="note">注記</p><div aria-labelledby="lead\t\n note"><svg><rect id="p4-s1-box"></rect></svg></div>',
+  )
+})

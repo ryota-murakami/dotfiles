@@ -123,10 +123,11 @@ function renameReferences(element: Element, renamed: ReadonlyMap<string, string>
       continue
     }
     if (ID_LIST_ATTRIBUTES.has(attribute.name)) {
-      attribute.value = value
-        .split(/\s+/)
-        .map((id) => renamed.get(id) ?? id)
-        .join(' ')
+      const ids = value.split(/\s+/)
+      // Left exactly as written when none of its ids was renamed
+      if (ids.some((id) => renamed.has(id))) {
+        attribute.value = ids.map((id) => renamed.get(id) ?? id).join(' ')
+      }
       continue
     }
     // A paint server, a clip, a mask, a marker or a filter of a drawing: `url(#paint0)`, in a
