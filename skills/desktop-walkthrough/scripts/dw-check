@@ -91,6 +91,13 @@ mode_cannot_be_set_for() {
   "$@"
 }
 
+# stat as it is when a file's permission bits cannot be read: dw calls it by its full path, and here
+# that call fails. Then "$@"
+mode_cannot_be_read() {
+  /usr/bin/stat() { return 1; }
+  "$@"
+}
+
 # The permission bits of the file dw stages for sections.tsv, as it is when install_entry is given it
 # (before it gets the index's own), written to $scratch/staged-mode. Then "$@"
 staged_index_mode_seen() {
@@ -576,6 +583,8 @@ dir=$(two_page_record page-modes)
 printf '# 三枚目\n' > "$scratch/panel-source.md"
 chmod 600 "$scratch/panel-source.md"
 chmod 600 "$dir/pages/01-一枚目.md"
+# Page 2 under two spellings, 644 and 640, whatever umask this file runs under
+chmod 644 "$dir/pages/02-二枚目.md"
 cp -p "$dir/pages/02-二枚目.md" "$dir/pages/002-別の綴り.md"
 chmod 640 "$dir/pages/002-別の綴り.md"
 printf '%s' "$dir" > "$DW_HOME/record_dir"
@@ -605,6 +614,20 @@ if [ "$code" = 1 ] && grep -q 'page 1 could not be given its permissions' <<< "$
   pass "a save that cannot give the page the private page's permissions stops: the page stays as it was"
 else
   fail "page whose permissions cannot be carried (exit $code: $out): $(ls -lA "$dir/pages" | tr '\n' ' ')"
+fi
+# When the bits of the page it replaces cannot be read (stat fails), the save stops too: the usual
+# bits are for a new page only, and this one may be private
+dir=$(two_page_record page-mode-unread)
+chmod 600 "$dir/pages/01-一枚目.md"
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+before=$(files_but_lock "$dir/pages")
+in_dw mode_cannot_be_read record_page 1 "新しい題" "$scratch/panel-source.md" "" quiet
+if [ "$code" = 1 ] && grep -q 'page 1: the permissions of its earlier file .* could not be read' <<< "$out" \
+  && [ "$(files_but_lock "$dir/pages")" = "$before" ] && [ "$(command stat -f %Lp "$dir/pages/01-一枚目.md")" = 600 ] \
+  && grep -q '本文 1' "$dir/pages/01-一枚目.md"; then
+  pass "a save that cannot read the permissions of the page it replaces stops: the page stays as it was, private"
+else
+  fail "page whose permissions cannot be read (exit $code: $out): $(ls -lA "$dir/pages" | tr '\n' ' ')"
 fi
 # A handbook.md that is a second name of another file is replaced, never written through, and the new
 # file takes the permission bits it had: a handbook made private stays private
