@@ -56,3 +56,14 @@ test('a srcset of white space and commas alone names nothing', () => {
   // Assert
   expect(urls).toEqual([])
 })
+
+test('parentheses in a descriptor do not nest: the first ) closes them, and the candidate after the next comma is found', () => {
+  // Arrange
+  const srcset = 'first.png ((x), second.png 2x'
+
+  // Act
+  const urls = srcsetUrls(srcset)
+
+  // Assert
+  expect(urls).toEqual(['first.png', 'second.png'])
+})
