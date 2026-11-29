@@ -54,7 +54,7 @@ enum BorderGlow {
     ///
     /// @param depth - Points inside the outline; negative is outside.
     /// @param lineWidth - Width of the opaque line, in points.
-    /// @param glow - False with "Reduce transparency": the line alone.
+    /// @param glow - False with "Reduce transparency" or "Increase contrast": the line alone.
     /// @returns 1 across the line, the glow inside it up to {@link BorderGlow.reach}, 0 elsewhere.
     static func alpha(depth: Double, lineWidth: Double, glow: Bool) -> Double {
         // Outside the outline nothing is drawn
@@ -72,7 +72,7 @@ enum BorderGlow {
     ///
     /// @param scale - Pixels per point of the screen the image is for.
     /// @param lineWidth - Width of the opaque line, in points.
-    /// @param glow - False with "Reduce transparency".
+    /// @param glow - False with "Reduce transparency" or "Increase contrast".
     /// @returns Premultiplied RGBA bytes in sRGB, `side · scale` pixels square, rows from the top.
     ///
     /// @example
@@ -100,6 +100,19 @@ enum BorderGlow {
             }
         }
         return bytes
+    }
+
+    /// True when the border has its glow, false when it is the line alone.
+    ///
+    /// "Reduce transparency" asks for no see-through glow. "Increase contrast" asks for a crisp
+    /// edge: over a light page the glow beside the line softens it (2.8:1 down to about 2:1).
+    /// Called by {@link HUD.updatePerformingBorder} for every screen's image.
+    ///
+    /// @param reduceTransparency - The system's "Reduce transparency" display setting.
+    /// @param increaseContrast - The system's "Increase contrast" display setting.
+    /// @returns False when either setting is on.
+    static func glows(reduceTransparency: Bool, increaseContrast: Bool) -> Bool {
+        !(reduceTransparency || increaseContrast)
     }
 
     /// Seconds a fade of the border lasts.

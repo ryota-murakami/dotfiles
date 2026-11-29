@@ -8,7 +8,7 @@ import AppKit
 private let pixelTests: [(id: String, name: String)] = [
     ("R0", "a capture of the check's own magenta window is magenta: later assertions look at real captures"),
     ("R1", "on screen the border is an opaque blue line at the screen's edge"),
-    ("R2", "on screen the border's glow is there 10 points in and gone 70 points in (no glow with Reduce transparency)"),
+    ("R2", "on screen the border's glow is there 10 points in and gone 70 points in (no glow with Reduce transparency or Increase contrast)"),
     ("R3", "on screen the border's corner is rounded: nothing is drawn in the screen's own corner"),
     ("R4", "on screen the plate is opaque and dark, 145 points wide, and ends 8 points before the red stop button"),
     ("R6", "on screen the live label follows the clock: the band in the middle at 0.6 seconds, nothing lit at 1.7 seconds"),
@@ -65,8 +65,8 @@ extension ActingCheck {
             r1.equal(line.alpha, 255, "opacity 1 pt in")
             r1.isTrue(line.blue - line.red >= 100, found: "colour 1 pt in: \(line)", expected: "blue above red by 100 or more")
             let glow = picture.colour(column(10), middle), beyond = picture.colour(column(70), middle)
-            if reduceTransparency {
-                r2.equal(glow.alpha, 0, "opacity 10 pt in with Reduce transparency")
+            if !glowExpected {
+                r2.equal(glow.alpha, 0, "opacity 10 pt in with Reduce transparency or Increase contrast")
             } else {
                 r2.isTrue((20...40).contains(glow.alpha) && glow.blue > glow.red, found: "colour 10 pt in: \(glow)", expected: "an opacity of 20 to 40 with blue above red")
             }
