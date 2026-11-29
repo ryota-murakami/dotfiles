@@ -83,7 +83,8 @@ private var endingMessage: [CChar] = []
 /// @param folder - The scratch folder, named in the line.
 /// @param limit - Seconds after which the run ends itself, whatever it is doing.
 func installEndings(folder: String, limit: UInt32) {
-    endingMessage = Array("hud-acting-check: the check's process was ended by a signal (a crash, or \(limit) s passed); kept \(folder)\n".utf8CString)
+    endingMessage = Array(("hud-acting-check: the check's process was ended by a signal (a crash, or \(limit) s passed) and nothing of it is left on screen; "
+        + "kept \(folder): read acting.log there, then run the check again\n").utf8CString)
     for number in [SIGALRM, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT] {
         signal(number) { _ in
             // The trailing zero byte is not written

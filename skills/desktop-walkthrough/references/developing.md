@@ -83,7 +83,7 @@ While editing the acting UI run `scripts/hud-unit`, then `scripts/hud-acting-che
 - **The acting check holds the HUD's clock and its voice.** `hud-tests/acting/main.swift` starts the real HUD with `startHUD()`, replaces `actingClock` and `speak`, and drives the HUD through the files a session writes. A fade or a rhythm is never timed on the real clock: the check moves its clock by an exact amount, the HUD's own fast timer takes the step, the view's own draw path draws it, and the result is compared exactly. A new assertion about time follows that pattern; on the real clock assert only that a state is reached (`reach`).
 - **It cannot touch the HUD the user is watching.** Its state folder is a scratch one made for that run (the program refuses any other), it registers no system-wide shortcut, it says nothing to VoiceOver, and the script becomes the program, so ending the script's process ends the scratch HUD.
 
-A line reads `  ✓ <id> <name>` (passed), `  ✗ <id> <name>: <found>, expected <what>` (failed, with both values) or `  - <id> <name> (not checked)`. The last line starts with the script's name and gives the counts and the time taken. Exit status: 0 passed, 1 failed, 2 an unknown argument, 3 not checked and nothing failed, which is never a pass.
+A line reads `  ✓ <id> <name>` (passed), `  ✗ <id> <name>: <found>, expected <what>` (failed, with both values) or `  - <id> <name> (not checked)`. The last line starts with the script's name and gives the counts and the time taken. Exit status: 0 passed, 1 failed, 2 an unknown argument (named on standard error before the usage text), 3 not checked and nothing failed, which is never a pass.
 
 | Id | What | When it fails or is not checked |
 | --- | --- | --- |
@@ -96,9 +96,9 @@ A line reads `  ✓ <id> <name>` (passed), `  ✗ <id> <name>: <found>, expected
 | W | the running HUD's own objects | the line carries the value found and the value expected |
 | R | captures of the HUD's own windows, by window number | open the PNGs in the kept folder |
 | N0 | not checked: no screen session (as over ssh) | run it in a logged-in macOS session |
-| N1 | not checked: the window server gives the terminal no captures | allow Screen Recording for the terminal (System Settings, Privacy & Security, Screen & System Audio Recording) or unlock the screen, and run it again. A capture was also refused once for a moment and allowed a minute later: run it again before changing a setting |
+| N1 | not checked: the window server gives the check's process no captures | allow Screen Recording for the terminal (System Settings, Privacy & Security, Screen & System Audio Recording) or unlock the screen, and run it again. A capture was also refused once for a moment and allowed a minute later: run it again before changing a setting |
 
-A failed run keeps its scratch folder and prints `hud-acting-check: kept <path>`: the captures, `acting.log` (what the HUD wrote to standard error, Auto Layout complaints included) and `build.log`. `--keep` keeps the folder after a pass too. The display settings (Reduce motion, Reduce transparency, Increase contrast) do not stop the check: it reads them first and expects the form each selects.
+A failed run keeps its scratch folder and prints `hud-acting-check: kept <path>` on the line before the last: the captures, `acting.log` (what the HUD wrote to standard error, Auto Layout complaints included) and `build.log`. `--keep` keeps the folder after a pass too. The display settings (Reduce motion, Reduce transparency, Increase contrast) do not stop the check: it reads them first and expects the form each selects.
 
 ## Things that bit
 
