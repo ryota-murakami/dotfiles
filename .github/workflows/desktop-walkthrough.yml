@@ -56,7 +56,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: shellcheck
-        run: shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check
+        run: shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check
 
   hud:
     name: HUD (Swift) and bash 3.2
@@ -67,9 +67,22 @@ jobs:
       - name: The HUD type-checks
         run: swiftc -typecheck hud/*.swift
 
+      # The acting check's own sources build against the HUD: every hud/*.swift but its entry point
+      - name: The acting check type-checks
+        run: swiftc -typecheck $(ls hud/*.swift | grep -v '^hud/main\.swift$') hud-tests/support/*.swift hud-tests/acting/*.swift
+
+      # The rules of the screen border and the acting label, and the label drawn off screen (U1 to U21, V1 to V7)
+      - name: The acting UI's unit and render tests
+        run: scripts/hud-unit
+
+      # The real HUD in the runner's screen session, made to act and read from inside its own
+      # process (W1 to W19). The captures (R0 to R6) are left out here
+      - name: The acting check, read from inside the HUD
+        run: scripts/hud-acting-check --no-screen
+
       - name: The Handout renderer type-checks
         run: swiftc -typecheck handout/*.swift
 
       # macOS ships bash 3.2: the scripts must parse there
       - name: The scripts parse under /bin/bash
-        run: for script in dw dw-check check typecheck-hooks hud-golden handout-check; do /bin/bash -n "scripts/$script" || exit 1; done
+        run: for script in dw dw-check check typecheck-hooks hud-golden handout-check hud-unit hud-acting-check; do /bin/bash -n "scripts/$script" || exit 1; done
