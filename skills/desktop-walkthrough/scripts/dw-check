@@ -1679,6 +1679,16 @@ else
   fail "HUD wording in handout-only: $(cat "$scratch/worded.problems")"
 fi
 
+# The screen border is blue since the acting label came: pages call it 青い枠 now, and 緑の枠 in older records
+printf '実演中は画面を青い枠が囲みます\n' > "$scratch/border-worded.md"
+: > "$scratch/border-worded.problems"
+in_dw explain_filter handout "$scratch/border-worded.md" "$scratch/border-worded.problems"
+if grep -q "$(printf '^warning\t1\t青い枠$')" "$scratch/border-worded.problems"; then
+  pass "a page that calls the screen border 青い枠 outside a hud-only block gets the HUD-wording warning"
+else
+  fail "the screen border's word 青い枠: $(cat "$scratch/border-worded.problems")"
+fi
+
 dir="$RECORDS/hud-title"
 mkdir -p "$dir/pages"
 printf '<!-- hud-only -->\n# HUD だけの見出し\n<!-- /hud-only -->\n\n本文\n' > "$dir/pages/01-HUD-だけの見出し.md"
