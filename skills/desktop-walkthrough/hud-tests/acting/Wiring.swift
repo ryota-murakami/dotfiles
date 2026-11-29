@@ -305,6 +305,36 @@ final class ActingCheck {
         }
         report.record("W5", "the live label draws its dots one by one, 0.4 seconds each, and starts over (three still dots with Reduce motion)", w5)
         report.record("W6", "the live label draws the band across in 1.2 seconds, rests, and starts again at 2.2 seconds (no band with Reduce motion)", w6)
+
+        // Written by the coverage audit of /gstack-ship.
+        // Value: protects=hiding the HUD while the agent acts takes the screen border away at once and showing it
+        //   again brings the border back in full at once, and the label is not drawn while hidden;
+        //   fails_when=the border fades when the HUD is hidden or shown (the change of hudHidden no longer reaches the
+        //   fade's length), or the fast timer keeps asking a hidden label for frames;
+        //   why_new=U17 and U18 hold the two rules as plain functions; nothing hid the running HUD;
+        //   seam=none;
+        //   no_claim=the shortcut's keys (the scratch HUD registers none) and what the window server shows
+        // W24. Arrange: the agent has the Mac, the border is fully shown, and the check's clock stands
+        var w24 = Expectation()
+        let drawnBeforeHiding = hud.actingLabel.drawn?.at
+        // Act: the user hides the HUD (the function its shortcut calls)
+        hud.toggleHidden()
+        // Assert: the border is gone at once, with no step of the clock
+        w24.equal(hud.borderTarget, 0, "border wanted while the HUD is hidden")
+        w24.equal(hud.borderOpacity, 0, "opacity the moment the HUD was hidden (the clock stands)")
+        w24.equal(bordersOnScreen, 0, "border windows on screen while the HUD is hidden")
+        // The clock moves on: a label nobody can see is not drawn again
+        clock.now += 0.4
+        spin(0.2)
+        w24.equal(hud.actingLabel.drawn?.at, drawnBeforeHiding, "clock value of the label's last drawing while the HUD is hidden (drawn again?)")
+        // Act: the same shortcut brings the HUD back
+        hud.toggleHidden()
+        // Assert: the border is back in full at once, again with no step of the clock
+        w24.equal(hud.borderTarget, 1, "border wanted after the HUD came back")
+        w24.equal(hud.borderOpacity, 1, "opacity the moment the HUD came back (the clock stands)")
+        w24.equal(bordersOnScreen, NSScreen.screens.count, "border windows on screen after the HUD came back")
+        w24.equal(borders.map { Double($0.alphaValue) }, borders.map { _ in 1 }, "the windows' opacity after the HUD came back")
+        report.record("W24", "hidden with its shortcut while the agent acts, the HUD takes the border away at once and brings it back at once, and draws no label meanwhile", w24)
     }
 
     // MARK: C, settings
@@ -442,6 +472,40 @@ final class ActingCheck {
         handoffSpoken.equal(saidWhenStopped, ["停止しました。ミラーの入力欄からメッセージを送ると再開します"], "lines spoken when the agent was stopped")
         handoffSpoken.equal(Array(spoken[spokenBeforeTheEnd...]), ["Claude が Mac を操作します。The acting check is running"],
                             "lines spoken when the stop was cleared and the agent acts again")
+
+        // Written by the coverage audit of /gstack-ship.
+        // Value: protects=after a stop is cleared, the agent's other work shows the state badge and says no takeover:
+        //   a stop ends the six seconds for which acting is held;
+        //   fails_when=only a wait ends the hold, so a stop cleared during other work shows the border, the plate and
+        //   the stop button and tells VoiceOver that Claude took the Mac;
+        //   why_new=W15 clears its stop after a newer action on screen, where the agent acts again whatever the hold
+        //   says; W20 covers a wait alone;
+        //   seam=none;
+        //   no_claim=a real session's timing (the check writes the files a session writes)
+        // W23. Arrange: the user stops the agent again, and while it is stopped the agent's newest
+        // tool call becomes other work, newer than its last action on screen
+        var w23 = Expectation()
+        Session.stop(true)
+        let stoppedAgain = reach { self.hud.lastActivity == .stopped }
+        finishFade()
+        Session.toolClass("other")
+        let spokenBeforeTheStopCleared = spoken.count
+        // Act: the stop is cleared a moment later, well inside the six seconds for which acting is held
+        Session.stop(false)
+        let named = reach(within: 2) { self.badgeName == "状態：その他作業中" && !self.hud.stateBadge.isHidden }
+        // Assert: a stop ends the hold, so the other work that follows it is not acting
+        w23.isTrue(stoppedAgain, found: "state \(String(describing: hud.lastActivity))", expected: "stopped")
+        w23.isTrue(named, found: "state \(String(describing: hud.lastActivity)), badge \(badgeName), badge hidden: \(hud.stateBadge.isHidden)",
+                   expected: "the badge その他作業中: other work after a cleared stop is not acting")
+        w23.equal(hud.borderTarget, 0, "border wanted during other work after a cleared stop")
+        w23.equal(hud.actingLabel.isHidden, true, "plate hidden during other work after a cleared stop")
+        w23.equal(hud.stopButton.isHidden, true, "stop button hidden during other work after a cleared stop")
+        w23.equal(Array(spoken[spokenBeforeTheStopCleared...]), ["The acting check is running"], "lines spoken when the stop was cleared during other work")
+        report.record("W23", "a stop cleared while the agent does other work leaves the Mac with the user: the badge その他作業中, no border, no plate, no takeover said", w23)
+        // The next step: dw acts again
+        Session.act()
+        reach { self.hud.lastActivity == .performing && !self.hud.actingLabel.isHidden && self.hud.borderTarget == 1 }
+        finishFade()
     }
 
     // MARK: F, the bar's size and place
