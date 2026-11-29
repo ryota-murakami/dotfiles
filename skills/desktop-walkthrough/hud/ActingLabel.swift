@@ -24,6 +24,10 @@ final class ActingLabel: NSView {
     static let spokenName = "状態：Claude が Mac を操作中"
     /// The label's type: the state badge's, at every bar height, so the status line stays the larger text.
     static let font = NSFont.systemFont(ofSize: CGFloat(TrailingSlot.typeSize), weight: .semibold)
+    /// Opacity of the white rim around the plate: the strength of the bar's own outline, or the
+    /// state badge's with "Increase contrast". Over a dark page the bar is as dark as the plate, and
+    /// without a rim the plate's shape is gone; the reference's pill has one too.
+    static let rim: (plain: CGFloat, increaseContrast: CGFloat) = (0.14, 0.6)
 
     /// Where the label's characters are: the width of the words with all their dots, and each
     /// character's horizontal centre as a fraction of that width. Worked out once: the type and
@@ -48,7 +52,7 @@ final class ActingLabel: NSView {
     /// False while the label stands still: three dots, the resting colour, no redraw on the timer
     /// (the setting `bar.shimmer` is off, or "Reduce motion" is on).
     var animates = true { didSet { if oldValue != animates { needsDisplay = true } } }
-    /// True with "Increase contrast": white letters and an outline around the plate.
+    /// True with "Increase contrast": white letters and a strong rim around the plate.
     var increaseContrast = false { didSet { if oldValue != increaseContrast { needsDisplay = true } } }
     /// The clock the light and the dots run on, in seconds. {@link HUD.buildStatusBar} gives it the
     /// HUD's own ({@link HUD.actingClock}); a test replaces it to draw a chosen moment.
@@ -116,13 +120,12 @@ final class ActingLabel: NSView {
         let radius = bounds.height / 2
         Self.color(plate.red, plate.green, plate.blue).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-        if increaseContrast {
-            // The state badge's outline: one point of white, drawn inside the plate's edge
-            NSColor.white.withAlphaComponent(0.6).setStroke()
-            let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
-            outline.lineWidth = 1
-            outline.stroke()
-        }
+        // The rim: one point of white inside the plate's edge, faint as the bar's own outline, and as
+        // strong as the state badge's with "Increase contrast"
+        NSColor.white.withAlphaComponent(increaseContrast ? Self.rim.increaseContrast : Self.rim.plain).setStroke()
+        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
+        outline.lineWidth = 1
+        outline.stroke()
 
         // The words and their dots, each character in its own colour
         let resting = ActingTiming.restingColour(increaseContrast: increaseContrast)
