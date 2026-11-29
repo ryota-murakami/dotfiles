@@ -70,6 +70,14 @@ final class ActingCheck {
     var badgeName: String { hud.stateBadge.accessibilityLabel() ?? "" }
     /// Width of the trailing slot, in points.
     var slotWidth: CGFloat { hud.trailingSlot.frame.width }
+    /// Width of the plate, in points: 145 with the type of this check's first Mac (U10 and V6 hold
+    /// that number). The system's type differs a little between macOS versions, so the layout's
+    /// other numbers are stated from the plate's width: on that Mac 241, 540 and 734.
+    let plate = ActingLabel.plateWidth
+    /// The slot while the label fits: the plate, 8 pt, and the stop button's 88 pt.
+    var fullSlot: CGFloat { plate + 8 + 88 }
+    /// The narrowest bar the label fits on: the bar's fixed 293 pt, the slot, and 200 pt of status line.
+    var fitThreshold: CGFloat { 293 + fullSlot + 200 }
 
     /// Step the check's clock four times by 0.05 s and read the border's opacity after each step.
     ///
@@ -209,11 +217,11 @@ final class ActingCheck {
         if let atRest {
             w4.equal(hud.divider.frame, atRest.divider, "divider's frame while acting")
             w4.equal(hud.label.frame, atRest.status, "status line's frame while acting")
-            w4.equal(atRest.slot, 241, "slot at rest")
+            w4.equal(atRest.slot, fullSlot, "slot at rest (the plate's \(plate) pt, 8 and 88)")
         }
-        w4.equal(slotWidth, 241, "slot while acting")
-        w4.equal(hud.label.frame.width, 540, "status line on a bar of 1000 pt")
-        report.record("W4", "nothing on the bar moves when the agent takes the Mac: one slot of 241 points in every state", w4)
+        w4.equal(slotWidth, fullSlot, "slot while acting (the plate's \(plate) pt, 8 and 88)")
+        w4.equal(hud.label.frame.width, 1000 - 219 - fullSlot, "status line on a bar of 1000 pt (less 219 of fixed parts and the slot)")
+        report.record("W4", "nothing on the bar moves when the agent takes the Mac: one slot for the plate and the stop button in every state", w4)
 
         // W12. Assert: the border's windows let everything through and stretch one small image
         var w12 = Expectation()
@@ -255,6 +263,23 @@ final class ActingCheck {
         w14.equal(hud.barTakesPointer(at: NSPoint(x: plate.midX, y: plate.midY)), false, "the bar takes the pointer at the plate's centre")
         w14.equal(hud.barTakesPointer(at: NSPoint(x: stop.midX, y: stop.midY)), true, "the bar takes the pointer at the stop button's centre")
         report.record("W14", "the label is static text for assistive tools, a click on it goes through the bar, and the stop button takes one", w14)
+
+        // W22. Arrange: the agent acted a moment ago. Act: its newest tool call is other work, newer
+        // than that action, as when it reads or checks something between two performed steps
+        var w22 = Expectation()
+        let spokenBeforeThePause = spoken.count
+        Session.toolClass("other")
+        spin(0.7)
+        // Assert: acting is held (six seconds past its last sign), so nothing blinks and nothing is said
+        w22.equal(hud.lastActivity, .performing, "state during other work right after an action")
+        w22.equal(hud.actingLabel.isHidden, false, "plate hidden during the pause")
+        w22.equal(hud.borderTarget, 1, "border wanted during the pause")
+        w22.equal(hud.stopButton.isHidden, false, "stop button hidden during the pause")
+        w22.equal(Array(spoken[spokenBeforeThePause...]), [], "lines spoken during the pause")
+        report.record("W22", "between two performed steps the agent's other work still shows as acting: no blink of the border, the plate or the stop button", w22)
+        // The next step: dw acts again
+        Session.act()
+        spin(0.4)
 
         // W5 and W6. Act: the clock is set to moments after the label appeared; the HUD's fast timer
         // asks the label for a frame and the view draws it. Assert on what the live view drew
@@ -443,16 +468,16 @@ final class ActingCheck {
             hud.box.layoutSubtreeIfNeeded()
             return (slotWidth, hud.label.frame.width)
         }
-        let fits = widths(bar: 734)
-        let tooNarrow = widths(bar: 733)
+        let fits = widths(bar: fitThreshold)
+        let tooNarrow = widths(bar: fitThreshold - 1)
         hud.setAskButton(shown: false)
         hud.setStatusIcon(nil, tint: .labelColor)
         // Assert
-        w19.equal(fits.slot, 241, "slot on a bar of 734 pt")
-        w19.equal(fits.status, 200, "status line on a bar of 734 pt with the prompt button and the status icon")
-        w19.equal(tooNarrow.slot, 132, "slot on a bar of 733 pt")
-        w19.equal(tooNarrow.status, 308, "status line on a bar of 733 pt with the prompt button and the status icon")
-        report.record("W19", "the label fits from 734 points on: the status line keeps 200 points with every fixed part of the bar showing", w19)
+        w19.equal(fits.slot, fullSlot, "slot on a bar of \(fitThreshold) pt")
+        w19.equal(fits.status, 200, "status line on a bar of \(fitThreshold) pt with the prompt button and the status icon")
+        w19.equal(tooNarrow.slot, 132, "slot on a bar of \(fitThreshold - 1) pt")
+        w19.equal(tooNarrow.status, fitThreshold - 1 - 293 - 132, "status line on a bar of \(fitThreshold - 1) pt with the prompt button and the status icon")
+        report.record("W19", "the label fits from the bar's fixed 293 points, the slot and 200 points of status line on (734 with a plate of 145)", w19)
 
         // W21. Act: the thinnest bar, set the way its edge handle sets it
         var w21 = Expectation()
@@ -476,8 +501,8 @@ final class ActingCheck {
         if let notch = hud.notchRect(), let screen = hud.panel.screen {
             let top = screen.frame.maxY - home.height
             // Act: the bar across the notch, so that the plate lies under it (the plate ends 114 pt
-            // before the bar's end and is 145 pt wide)
-            let underX = notch.midX + 114 + 72.5 - home.width
+            // before the bar's end)
+            let underX = notch.midX + 114 + plate / 2 - home.width
             placeBar(x: underX, y: top, width: home.width)
             reach(within: 1) { self.hud.actingLabel.isHidden }
             // Assert
