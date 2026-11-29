@@ -72,8 +72,8 @@ The screen border and the acting label (`Claude using Mac`) show only while a wa
 
 | Command | Checks | Needs | Takes |
 | --- | --- | --- | --- |
-| `scripts/hud-unit` | the rules as plain functions (U1 to U21) and the label drawn off screen (V1 to V7) | `swiftc` | about 10 s |
-| `scripts/hud-acting-check` | the real HUD on a scratch state folder, made to act: what its own objects say (W1 to W19) and what its own windows show (R0 to R6) | a logged-in macOS session; for R, Screen Recording allowed for the terminal | about 40 s, of which a second status bar and the screen border show for about 20 s |
+| `scripts/hud-unit` | the rules as plain functions (the U tests) and the label drawn off screen (the V tests) | `swiftc` | about 10 s |
+| `scripts/hud-acting-check` | the real HUD on a scratch state folder, made to act: what its own objects say (the W assertions) and what its own windows show (the R assertions) | a logged-in macOS session; for R, Screen Recording allowed for the terminal | about 40 s, of which a second status bar and the screen border show for about 20 s |
 | `scripts/hud-acting-check --no-screen` | the same without R | a logged-in macOS session | about 35 s |
 
 While editing the acting UI run `scripts/hud-unit`, then `scripts/hud-acting-check`. Before a commit run `scripts/check --screen`, which runs both with everything else. CI (the job `hud`) runs `scripts/hud-unit`, type-checks the acting check's sources and runs `scripts/hud-acting-check --no-screen`.
@@ -87,14 +87,14 @@ A line reads `  ✓ <id> <name>` (passed), `  ✗ <id> <name>: <found>, expected
 
 | Id | What | When it fails or is not checked |
 | --- | --- | --- |
-| U1 to U21 | the plain functions | a rule or its number changed: change the function and its test together, on purpose, or put the constant back |
-| V1 to V7 | the label as drawn off screen | the drawing no longer follows the rules |
+| U | the plain functions | a rule or its number changed: change the function and its test together, on purpose, or put the constant back |
+| V | the label as drawn off screen | the drawing no longer follows the rules |
 | S1 | `swiftc` is installed (printed only when it fails) | `xcode-select --install` |
 | S2 | the check builds (printed only when it fails) | the compiler's errors follow the line |
 | S3 | the state folder is the one the script made for this run, no HUD lives in it, and its settings keep the scratch HUD off the keyboard | run the script, never the program inside a kept folder |
 | S4 | the scratch HUD drew its bar within 10 s, holds no system-wide shortcut and runs on the system's clock | read `acting.log` in the kept folder |
-| W1 to W19 | the running HUD's own objects | the line carries the value found and the value expected |
-| R0 to R6 | captures of the HUD's own windows, by window number | open the PNGs in the kept folder |
+| W | the running HUD's own objects | the line carries the value found and the value expected |
+| R | captures of the HUD's own windows, by window number | open the PNGs in the kept folder |
 | N0 | not checked: no screen session (as over ssh) | run it in a logged-in macOS session |
 | N1 | not checked: the window server gives the terminal no captures | allow Screen Recording for the terminal (System Settings, Privacy & Security, Screen & System Audio Recording) or unlock the screen, and run it again. A capture was also refused once for a moment and allowed a minute later: run it again before changing a setting |
 

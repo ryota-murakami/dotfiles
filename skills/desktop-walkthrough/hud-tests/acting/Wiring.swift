@@ -1,4 +1,4 @@
-// W1 to W19 of the acting check: wiring, layout and timing of the acting UI, read from the HUD's
+// The W assertions of the acting check: wiring, layout and timing of the acting UI, read from the HUD's
 // own objects along one timeline (phases A to H of the Testing Plan). No capture and no permission.
 // The check holds the HUD's clock and its voice: every amount of time below is a step of that
 // clock, taken by the HUD's own fast timer and drawn by the view's own draw path.
@@ -14,7 +14,7 @@ final class ActingCheck {
     let report: TestReport
     /// The scratch state folder: captures are written into it.
     let scratch: String
-    /// False with `--no-screen`: R0 to R6 are left out.
+    /// False with `--no-screen`: the R assertions are left out.
     let wantsCaptures: Bool
     /// The clock the HUD's acting UI reads during the check.
     let clock = CheckClock()

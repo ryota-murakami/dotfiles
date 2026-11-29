@@ -1,4 +1,4 @@
-// R0 to R6 of the acting check: pixels of the HUD's own windows, captured by window number
+// The R assertions of the acting check: pixels of the HUD's own windows, captured by window number
 // (`screencapture -x -o -l <number>`), so a capture holds that window alone and nothing of the
 // screen behind it or over it. Left out with `--no-screen`; "not checked" (N1) when the window
 // server gives this process no captures.

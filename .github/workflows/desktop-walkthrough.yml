@@ -71,12 +71,12 @@ jobs:
       - name: The acting check type-checks
         run: swiftc -typecheck $(ls hud/*.swift | grep -v '^hud/main\.swift$') hud-tests/support/*.swift hud-tests/acting/*.swift
 
-      # The rules of the screen border and the acting label, and the label drawn off screen (U1 to U21, V1 to V7)
+      # The rules of the screen border and the acting label, and the label drawn off screen (the U and V tests)
       - name: The acting UI's unit and render tests
         run: scripts/hud-unit
 
       # The real HUD in the runner's screen session, made to act and read from inside its own
-      # process (W1 to W19). The captures (R0 to R6) are left out here
+      # process (the W assertions). The captures (the R assertions) are left out here
       - name: The acting check, read from inside the HUD
         run: scripts/hud-acting-check --no-screen
 

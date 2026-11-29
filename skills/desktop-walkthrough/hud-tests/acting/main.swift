@@ -6,7 +6,7 @@
 //   The folder is always the first argument: the HUD takes its state folder from it and falls back
 //   to the real one when it is missing or begins with "--". HUD_ACTING_CHECK_RUN names this run;
 //   the folder must hold a marker file with the same name.
-// Lines: S3, S4, W1 to W19, R0 to R6, then the last line (hud-tests/support/Report.swift).
+// Lines: S3, S4, the W assertions, the R assertions, then the last line (hud-tests/support/Report.swift).
 // Exit: 0 passed; 1 an assertion or a setup step failed; 3 not checked (N0, N1) and nothing failed.
 import AppKit
 
