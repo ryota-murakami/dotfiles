@@ -4,7 +4,6 @@ tap "aurorascharff/clicklight", "https://github.com/aurorascharff/ClickLight"
 tap "brona/iproute2mac", trusted: true
 tap "cameroncooke/axe", trusted: true
 tap "facebook/fb", trusted: true
-tap "homebrew/bundle", "https://github.com/Homebrew/homebrew-bundle.git"
 tap "ibigio/tap", trusted: true
 tap "mobile-dev-inc/tap", trusted: true
 tap "ngrok/ngrok", trusted: true
@@ -94,8 +93,6 @@ brew "dust"
 brew "emacs"
 # Perl lib for reading and writing EXIF metadata
 brew "exiftool"
-# Program that can automate interactive applications
-brew "expect"
 # Modern, maintained replacement for ls
 brew "eza"
 # Provide a fake root environment
@@ -136,8 +133,6 @@ brew "helm"
 brew "hexhog"
 # Improved top (interactive process viewer)
 brew "htop"
-# C/C++ and Java libraries for Unicode and globalization
-brew "icu4c@76"
 # Generic library support script
 brew "libtool"
 # Tools and libraries to manipulate images in select formats
@@ -271,8 +266,6 @@ brew "ibigio/tap/shell-ai"
 brew "mobile-dev-inc/tap/maestro"
 # Google CLI for Gmail, Calendar, Drive, Docs, Sheets, and more
 brew "openclaw/tap/gogcli"
-# Terminal dashboard with YAML-based layouts and native live previews
-brew "regenrek/tap/peakypanes"
 # Terminal security - catches homograph attacks, pipe-to-shell, ANSI injection
 brew "sheeki03/tap/tirith"
 # Grep the GIF. Stick the landing
@@ -414,4 +407,5 @@ npm "expect-cli"
 npm "fallow"
 npm "npm-check-updates"
 npm "openclaw"
+npm "peky"
 npm "skills"
