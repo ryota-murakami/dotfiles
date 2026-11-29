@@ -29,7 +29,7 @@ struct Setting {
     var short: String? = nil
     /// True when the bar or the mirror header already carries a dedicated control for it.
     var hasDirectControl = false
-    /// Unit written after a slider's value, e.g. "px" (nil: the value is shown as a percentage).
+    /// Unit written after a slider's value, e.g. "pt" (nil: the value is shown as a percentage).
     var unit: String? = nil
 }
 
@@ -90,12 +90,14 @@ final class SettingsStore {
                 kind: .action(button: "リセット", destructive: false), short: "ミラーを初期位置へ"),
         Setting(id: "bar.flash", section: "bar", title: "状態が変わったときのフラッシュ", symbol: "sparkles",
                 kind: .toggle, defaultValue: 1, short: "フラッシュ"),
+        Setting(id: "bar.shimmer", section: "bar", title: "実演中のラベルに光を流す", symbol: "wand.and.stars",
+                kind: .toggle, defaultValue: 1, short: "ラベルの光"),
         Setting(id: "bar.opacity", section: "bar", title: "背景の不透明度", symbol: "circle.lefthalf.filled",
                 kind: .slider(min: 0.2, max: 1, step: 0.05), defaultValue: 0.42, short: "バーの不透明度"),
-        Setting(id: "border.performing", section: "bar", title: "実演中は画面の端を緑の線で囲む", symbol: "rectangle.dashed",
+        Setting(id: "border.performing", section: "bar", title: "実演中は画面の端を青く光る枠で囲む", symbol: "rectangle.dashed",
                 kind: .toggle, defaultValue: 1, short: "実演中の枠"),
-        Setting(id: "border.width", section: "bar", title: "緑の線の太さ", symbol: "lineweight",
-                kind: .slider(min: 0.5, max: 8, step: 0.5), defaultValue: 2, short: "枠の太さ", unit: "px"),
+        Setting(id: "border.width", section: "bar", title: "枠の線の太さ", symbol: "lineweight",
+                kind: .slider(min: 0.5, max: 8, step: 0.5), defaultValue: 2, short: "枠の太さ", unit: "pt"),
         Setting(id: "bar.reset", section: "bar", title: "位置と幅", symbol: "arrow.counterclockwise",
                 kind: .action(button: "リセット", destructive: false), short: "バーを初期位置へ"),
         Setting(id: "ask.sound", section: "ask", title: "確認時にサウンドを鳴らす", symbol: "speaker.wave.2",

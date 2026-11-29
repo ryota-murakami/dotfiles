@@ -4,6 +4,8 @@
 //   width, the top or bottom edge to change its height (a taller bar shows more lines of the status).
 //   Beside the display notch the text leaves the notch's span empty.
 //   Always-visible controls: mirror on/off, settings, and a one-click stop at the trailing end.
+// - Screen border and acting label: while the agent has the Mac, a glowing blue border around every
+//   screen and "Claude using Mac" beside the stop button; a state badge in their place otherwise.
 // - Mirror: the conversation of the agent session with a message box; close button in its header,
 //   drag the header to move, any edge to resize.
 // - Settings: one registry (Settings.swift) shown as a card above the bar (SettingsCard.swift).
@@ -22,7 +24,9 @@
 // (one-click answers), SettingsCard.swift (settings UI over Settings.swift), Controls.swift
 // (shared controls and the stop shortcut). Reading.swift holds the reading feedback (what was read,
 // achievements, the cleared page), with Sound.swift and Effects.swift for what answers it.
-// KeyCast.swift draws the keys the walkthrough sends.
+// KeyCast.swift draws the keys the walkthrough sends. Border.swift shows the screen border and
+// ActingLabel.swift the acting label, both while the agent has the Mac; their rules are the plain
+// functions of BorderGlow.swift and ActingRules.swift.
 import AppKit
 import Carbon.HIToolbox
 import QuartzCore
@@ -140,10 +144,36 @@ final class DragHandle: HoverCursorView {
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
 }
 
+/// Prepare the app the HUD lives in and create the HUD.
+///
+/// Why it exists: the launch has one order (the accessory policy, the appearance, the cursor, the
+/// edit menu, the activation observer, then the HUD), and two programs start a HUD: hud/main.swift,
+/// and the acting check, which runs the real HUD inside its own process (hud-tests/acting). Both
+/// call this, so a check never tests a HUD started another way.
+///
+/// @returns The HUD. The caller keeps it for as long as the app runs: the HUD's timers hold it
+///   weakly, and a HUD nobody keeps shows its bar once and never refreshes.
+///
+/// @example
+/// ```swift
+/// let hud = startHUD()
+/// NSApplication.shared.run()
+/// ```
+func startHUD() -> HUD {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    // Dark whatever the system theme is: native controls, menus and system colours follow
+    app.appearance = hudAppearance
+    allowCursorInBackground()
+    installEditMenu()
+    startActivationObserver()
+    return HUD()
+}
+
 /// The HUD: status bar, conversation mirror and approval prompt.
 ///
 /// Why it exists: it is the user's window into what the agent is doing, and their controls over it.
-/// Created once at launch; timers poll the state files.
+/// Created once at launch by {@link startHUD}; timers poll the state files.
 final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     static let defaultBarHeight: CGFloat = 60
     let settingsCard = SettingsCard()
@@ -163,13 +193,45 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     lazy var stopButton = StopButton(target: self, action: #selector(toggleStop))
     /// Shown in the stop button's place while the walkthrough is not acting (see {@link Activity}).
     let stateBadge = StateBadge()
-    /// Width of the stop button's slot: the badge is wider than the button.
-    var stopWidth: NSLayoutConstraint?
+    /// "Claude using Mac" on its plate, left of the stop button while the agent has the Mac (see ActingLabel.swift).
+    let actingLabel = ActingLabel(frame: .zero)
+    /// The trailing end of the bar: the plate with the stop button, or the state badge. It has one
+    /// width in every state, so nothing left of it moves when the state changes (see {@link TrailingSlot}).
+    let trailingSlot = NSLayoutGuide()
+    /// Width of {@link HUD.trailingSlot}: set by {@link HUD.layoutBarForHeight} from the bar's width.
+    var slotWidth: NSLayoutConstraint?
+    /// True while the bar is wide enough for the acting label ({@link TrailingSlot.labelFits}).
+    var actingLabelFits = false
+    /// Whether the user was told that the agent has the Mac at the last refresh: a change is said to VoiceOver.
+    var lastHandoff = false
     var lastActivity: Activity?
     /// `busy` of the bridge's state file: true while a turn runs, nil without a bridge.
     var modBusy: Bool?
-    /// One outline window per screen, shown while the walkthrough acts (see Border.swift).
+    /// One border window per screen, shown while the agent has the Mac (see Border.swift).
     var performingBorders: [NSPanel] = []
+    /// What each border window's image was built for, by the window's index; nil before its first image.
+    var performingBorderImages: [BorderImageKey?] = []
+    /// Opacity the border is wanted at: 1 while it shows, 0 otherwise (set by {@link HUD.updatePerformingBorder}).
+    var borderTarget = 0.0
+    /// Opacity the border has now; {@link HUD.stepBorderFade} moves it toward the target.
+    var borderOpacity = 0.0
+    /// Value of {@link HUD.actingClock} at the fade's previous step.
+    var borderFadeTick: TimeInterval?
+    /// Whether the HUD was hidden at the border's previous update: hiding and showing skip the fade.
+    var borderHudHidden = false
+    /// The clock of the acting UI, in seconds: the border's fade and the acting label read it.
+    ///
+    /// Why it is a property: the acting check (hud-tests/acting) replaces it and steps it by exact
+    /// amounts, so a fade and a rhythm are compared exactly instead of timed on a busy machine.
+    var actingClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    /// Where {@link HUD.announce} sends a line: to VoiceOver, through AppKit.
+    ///
+    /// Why it is a property: the acting check replaces it, so that a scratch HUD made to "act" tells
+    /// nobody that Claude has their Mac, and reads what would have been said.
+    lazy var speak: (String) -> Void = { [unowned self] text in
+        NSAccessibility.post(element: self.panel, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
     /// When the walkthrough was last seen acting: the state holds for a moment after that (see currentActivity).
     var lastPerformingAt: Date?
     /// The input the user gave last, until the agent has reacted to it (see Pending.swift).
@@ -345,6 +407,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.updatePending()
             self?.updateCopyHotKey()
             self?.updateKeyCast()
+            self?.stepBorderFade()
+            self?.updateActingLabel()
         }
         Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.reloadFeed(force: false) }
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.updateTypingFlag() }
@@ -363,7 +427,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         switch id {
         case "explain.visible": explainer.updateVisibility()
         case "explain.floating": explainer.applyLevel()
-        case "border.performing", "border.width": updatePerformingBorder(visible: lastActivity == .performing)
+        case "border.performing", "border.width": updatePerformingBorder()
+        case "bar.shimmer": applyActingLabelLook()
         case "explain.zoom": explainer.applyZoom()
         case "mirror.visible": updateMirrorVisibility()
         case "mirror.fold": reloadFeed(force: true, keepScroll: true)
@@ -391,7 +456,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         explainer.applyLook()
         notePopup.applyLook()
         settingsCard.applyLook()
-        updatePerformingBorder(visible: lastActivity == .performing)
+        updatePerformingBorder()
+        applyActingLabelLook()
     }
 
     /// Hand the key display what `dw` wrote since the last tick, with the bar's place so that its
@@ -578,9 +644,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         default: status = pendingStatus() ?? (nil, .labelColor, raw)
         }
         let line = (status.symbol ?? "") + "\u{1F}" + status.text
+        // The first line after launch is not a change of mode
+        let modeChanged = !lastMode.isEmpty && m != lastMode
         if line != lastText || m != lastMode {
-            // The first line after launch is not a change of mode
-            let modeChanged = !lastMode.isEmpty && m != lastMode
             lastText = line
             lastMode = m
             stopButton.setStopped(m == "stopped")
@@ -594,7 +660,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         settingsButton.isActive = settingsCard.isOpen
         explainer.refresh()
         notePopup.refresh()
-        applyActivity(currentActivity())
+        applyActivity(currentActivity(), modeChanged: modeChanged)
         updateMirrorVisibility()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward
