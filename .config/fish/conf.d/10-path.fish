@@ -66,7 +66,7 @@ fish_add_path "$HOME/.local/bin"
 # System Utilities
 # -----------------------------------------------------------------------------
 # Homebrew system binaries
-fish_add_path /usr/local/sbin
+fish_add_path /opt/homebrew/sbin
 
 # -----------------------------------------------------------------------------
 # Android Development

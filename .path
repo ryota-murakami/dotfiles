@@ -24,7 +24,7 @@ $HOME/.cargo/bin:\
 $HOME/nvim-macos/bin:\
 $BUN_INSTALL/bin:\
 /opt/homebrew/bin:\
-/usr/local/sbin:\
+/opt/homebrew/sbin:\
 $HOME/.local/bin:\
 /usr/local/bin:\
 $PATH"
