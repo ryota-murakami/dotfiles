@@ -448,6 +448,21 @@ final class ActingCheck {
         w19.equal(tooNarrow.status, 308, "status line on a bar of 733 pt with the prompt button and the status icon")
         report.record("W19", "the label fits from 734 points on: the status line keeps 200 points with every fixed part of the bar showing", w19)
 
+        // W21. Act: the thinnest bar, set the way its edge handle sets it
+        var w21 = Expectation()
+        placeBar(x: home.minX, y: home.minY, width: home.width)
+        hud.resizeBarHeight(to: NSRect(x: home.minX, y: home.minY, width: home.width, height: 22))
+        hud.box.layoutSubtreeIfNeeded()
+        // Assert: the controls that carry text keep room for their line
+        w21.equal(hud.panel.frame.height, 22, "bar height")
+        w21.equal(hud.stopButton.frame.height, 18, "stop button's height on a bar of 22 pt")
+        w21.equal(hud.actingLabel.frame.height, 18, "plate's height on a bar of 22 pt")
+        w21.equal(hud.stateBadge.frame.height, 18, "state badge's height on a bar of 22 pt")
+        hud.resizeBarHeight(to: NSRect(x: home.minX, y: home.minY, width: home.width, height: home.height))
+        hud.box.layoutSubtreeIfNeeded()
+        w21.equal(hud.stopButton.frame.height, 36, "stop button's height back on a bar of 60 pt")
+        report.record("W21", "on the thinnest bar the stop button, the badge and the acting label keep 18 points for their line of text", w21)
+
         // W17. The notch, as this display has it
         var w17 = Expectation()
         placeBar(x: home.minX, y: home.minY, width: home.width)

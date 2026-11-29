@@ -300,9 +300,15 @@ extension HUD {
     func layoutBarForHeight() {
         let h = panel.frame.height
         let controlHeight = min(36, max(14, h - 8))
+        // The controls that carry a line of text (the stop button, the state badge, and the acting
+        // label, which takes the stop button's height) never get under 18 points: a line of 13 point
+        // type is 16 high, and on the thinnest bar a control of 14 cut the feet off its letters
+        let textControlHeight = max(18, controlHeight)
         for (index, constraint) in barControlHeights.enumerated() {
+            let view = constraint.firstItem as? NSView
             // The divider (last) is a hairline 10 points shorter than the buttons
-            constraint.constant = index == barControlHeights.count - 1 ? min(26, max(8, h - 18)) : controlHeight
+            constraint.constant = index == barControlHeights.count - 1 ? min(26, max(8, h - 18))
+                : (view === stopButton || view === stateBadge) ? textControlHeight : controlHeight
         }
         // A capsule while the bar is one line high, like the system's own bars; the controls in it
         // are capsules too, so their corners follow the bar's
@@ -310,7 +316,7 @@ extension HUD {
         box.layer?.cornerRadius = radius
         barMaterial.maskImage = roundedMask(radius: radius)
         for control in [askButton, explainButton, mirrorButton, settingsButton, stopButton, stateBadge] as [NSView] {
-            control.layer?.cornerRadius = controlHeight / 2
+            control.layer?.cornerRadius = (control === stopButton || control === stateBadge ? textControlHeight : controlHeight) / 2
         }
         // Never under 13 points, the system's size for a line of text on the Mac
         label.font = NSFont.systemFont(ofSize: min(17, max(13, (h - 8) * 0.42 + 2)), weight: .bold)
