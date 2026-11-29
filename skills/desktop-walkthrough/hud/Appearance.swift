@@ -35,7 +35,9 @@ extension NSColor {
 
 // MARK: colours
 
-/// Colour of the mirror and of what belongs to the conversation (its border, the agent's name).
+/// Colour of the mirror and of what belongs to the conversation (its border, the agent's name): a
+/// thin line on a window. The HUD's other blue, the glow at the edge of the screen while the agent
+/// has the Mac, is {@link BorderGlow}'s own and means nothing else.
 let accent = NSColor.systemBlue
 /// Fill of the main answer and of a switch that is on: the system's colour for the primary control.
 let primaryFill = NSColor.controlAccentColor
@@ -47,8 +49,6 @@ var explainAccent: NSColor {
 }
 /// Border and heading colour of the note, so it is not mistaken for the explainer or the mirror.
 let noteAccent = NSColor.systemYellow
-/// Colour of the border around the screen while the walkthrough acts: the green of a recording indicator.
-let performingBorderColor = NSColor.systemGreen
 /// Corner radius of every floating surface (explainer, note, mirror, prompt card, settings card).
 let surfaceCornerRadius: CGFloat = 14
 /// Width of the outline of every surface (bar, explainer, note, mirror, prompt card, settings card):
