@@ -536,7 +536,11 @@ extension HUD {
         updateActingLabelVisibility()
         // One line for VoiceOver per refresh: a change of hands, a changed mode's own line, or both
         let handoff = ActingRule.handoff(performing: activity == .performing, typing: lastMode == "typing")
-        if let line = ActingRule.spokenLine(before: lastHandoff, after: handoff, modeLine: modeLine) { announce(line) }
+        // A question file the prompt has not read yet: {@link HUD.updateAsk} announces it later in this refresh
+        let questionArrives = exists(askPath) && mtime(askPath) != askStamp
+        if let line = ActingRule.spokenLine(before: lastHandoff, after: handoff, modeLine: modeLine, questionArrives: questionArrives) {
+            announce(line)
+        }
         lastHandoff = handoff
         guard changed else { return }
         let button = activity == .performing || activity == .stopped

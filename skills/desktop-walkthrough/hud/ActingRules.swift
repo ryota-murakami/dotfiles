@@ -166,12 +166,15 @@ enum ActingRule {
     /// the Mac away (the user types, the user stops the agent) says so in its own line, so the
     /// handoff's line is left out. A mode that gives it back (typing ended while the agent still
     /// acts) only brings the agent's status line, which does not say who has the Mac: the takeover
-    /// is said first, because the agent's next key press may be a moment away.
+    /// is said first, because the agent's next key press may be a moment away. A question that
+    /// arrives in the same refresh is announced by its prompt and says that the agent waits for
+    /// the user: the give-back's line is left out, so the question is not said over it.
     /// Called by {@link HUD.applyActivity} on every refresh tick.
     ///
     /// @param before - {@link ActingRule.handoff} at the previous refresh.
     /// @param after - {@link ActingRule.handoff} now.
     /// @param modeLine - The status line of a mode that changed in this refresh; nil when the mode did not change.
+    /// @param questionArrives - A question's prompt announces itself in this same refresh ({@link HUD.updateAsk}).
     /// @returns The line to announce, or nil when there is nothing to say.
     ///
     /// @example
@@ -179,12 +182,13 @@ enum ActingRule {
     /// ActingRule.spokenLine(before: false, after: true, modeLine: "Safari を開きます")
     /// // "Claude が Mac を操作します。Safari を開きます"
     /// ```
-    static func spokenLine(before: Bool, after: Bool, modeLine: String?) -> String? {
+    static func spokenLine(before: Bool, after: Bool, modeLine: String?, questionArrives: Bool = false) -> String? {
         let takes = !before && after
         // The mode did not change: only a change of hands is said
         guard let modeLine else {
             if takes { return takesLine }
-            return before && !after ? givesBackLine : nil
+            // A question in this refresh already says that the agent waits for the user
+            return before && !after && !questionArrives ? givesBackLine : nil
         }
         // The mode changed and the agent takes the Mac: the takeover first, then the mode's line
         if takes { return modeLine.isEmpty ? takesLine : takesLine + "。" + modeLine }

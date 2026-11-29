@@ -67,7 +67,9 @@ final class ActingLabel: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        // Drawn again whenever its size changes: a label that stands still asks for no frame of its
+        // own, and a layer left as it was is stretched to the bar's new height
+        layerContentsRedrawPolicy = .duringViewResize
         translatesAutoresizingMaskIntoConstraints = false
     }
 

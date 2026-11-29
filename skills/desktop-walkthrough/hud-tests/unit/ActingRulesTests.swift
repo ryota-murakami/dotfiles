@@ -183,11 +183,16 @@ func actingRuleTests(_ report: TestReport) {
         ]
         // Act
         let lines = cases.map { ActingRule.spokenLine(before: $0.before, after: $0.after, modeLine: $0.modeLine) ?? "nothing" }
+        let givingBackAtAQuestion = ActingRule.spokenLine(before: true, after: false, modeLine: nil, questionArrives: true) ?? "nothing"
+        let takingAtAQuestion = ActingRule.spokenLine(before: false, after: true, modeLine: nil, questionArrives: true) ?? "nothing"
         // Assert
         expect.equal(lines, [
             "Claude が Mac を操作します", "Claude の操作が終わりました", "nothing", "nothing",
             "入力中のため、エージェントの画面操作は待機しています", "Claude が Mac を操作します。Safari を開きます", "Claude が Mac を操作します",
             "入力中のため、エージェントの画面操作は待機しています", "nothing",
         ], "lines for: taking, giving back, no change while acting, no change at rest; typing takes the Mac away, typing ends while acting (with and without a status line), a mode changes at rest (with and without a line)")
+        // A question announced in the same refresh says that the agent waits: the give-back is not said over it
+        expect.equal([givingBackAtAQuestion, takingAtAQuestion], ["nothing", "Claude が Mac を操作します"],
+                     "lines when a question arrives in the same refresh: giving back, taking")
     }
 }

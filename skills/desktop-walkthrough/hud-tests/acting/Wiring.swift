@@ -79,12 +79,15 @@ final class ActingCheck {
     /// The narrowest bar the label fits on: the bar's fixed 293 pt, the slot, and 200 pt of status line.
     var fitThreshold: CGFloat { 293 + fullSlot + 200 }
 
-    /// Step the check's clock four times by 0.05 s and read the border's opacity after each step.
+    /// Step the check's clock by 0.05 s a number of times and read the border's opacity after each step.
     ///
     /// The HUD's fast timer takes each step: the check only moves the clock and waits for the timer.
-    func stepFade() -> [Double] {
+    ///
+    /// @param steps - How many steps to take: four are a whole fade.
+    /// @returns The opacity after each step.
+    func stepFade(steps: Int = 4) -> [Double] {
         var readings: [Double] = []
-        for _ in 0..<4 {
+        for _ in 0..<steps {
             let before = hud.borderOpacity
             clock.now += 0.05
             reach(within: 1) { self.hud.borderOpacity != before }
@@ -558,6 +561,30 @@ final class ActingCheck {
         w21.equal(hud.stopButton.frame.height, 36, "stop button's height back on a bar of 60 pt")
         report.record("W21", "on the thinnest bar the stop button, the badge and the acting label keep 18 points for their line of text", w21)
 
+        // W26. Arrange: a label that stands still (its setting is off), drawn at the bar's usual height.
+        // The clock then moves on, which by itself draws nothing (W8)
+        var w26 = Expectation()
+        reach(within: 1) { !self.hud.actingLabel.isHidden }
+        settings.set("bar.shimmer", 0)
+        reach(within: 1) { !self.hud.actingLabel.animates && self.labelDrew(dots: 3, centre: nil) }
+        clock.now += 0.4
+        spin(0.1)
+        let drawnBeforeTheResize = hud.actingLabel.drawn?.at
+        // Act: the bar is made thin, the way its edge handle does it
+        hud.resizeBarHeight(to: NSRect(x: home.minX, y: home.minY, width: home.width, height: 22))
+        hud.box.layoutSubtreeIfNeeded()
+        let drawnAgain = reach(within: 1) { self.hud.actingLabel.drawn?.at == self.clock.now }
+        // Assert: the plate was drawn for its new height, not stretched from its last drawing
+        w26.equal(drawnBeforeTheResize == clock.now, false, "the last drawing before the resize is at the clock's present value")
+        w26.equal(hud.actingLabel.frame.height, 18, "plate's height on a bar of 22 pt")
+        w26.isTrue(drawnAgain, found: "last drawing at \(hud.actingLabel.drawn?.at ?? -1) on a clock at \(clock.now)", expected: "a drawing after the plate's height changed")
+        report.record("W26", "a label that stands still is drawn again when the bar's height changes, not stretched from its last drawing", w26)
+        // Back to the usual bar and the label's motion
+        hud.resizeBarHeight(to: NSRect(x: home.minX, y: home.minY, width: home.width, height: home.height))
+        hud.box.layoutSubtreeIfNeeded()
+        settings.set("bar.shimmer", 1)
+        reach(within: 1) { self.hud.actingLabel.animates == !self.reduceMotion }
+
         // W17. The notch, as this display has it
         var w17 = Expectation()
         placeBar(x: home.minX, y: home.minY, width: home.width)
@@ -603,6 +630,34 @@ final class ActingCheck {
     // MARK: H, giving the Mac back
 
     private func phaseGivingBack() {
+        // W25. Arrange: the agent has the Mac, the border is fully shown, the check's clock stands
+        var w25 = Expectation()
+        // Act: the turn ends, and the fade out takes two of its four steps
+        Session.busy(false)
+        reach { self.hud.lastActivity == .waiting && self.hud.borderTarget == 0 }
+        if reduceMotion {
+            // Assert: nothing fades with Reduce motion, so there is nothing to turn around
+            w25.equal(hud.borderOpacity, 0, "opacity with Reduce motion, before any step of the clock")
+        } else {
+            let halfway = stepFade(steps: 2)
+            // Assert: halfway out, and still on every screen
+            w25.isTrue(zip(halfway, [0.75, 0.5]).allSatisfy { abs($0 - $1) < 1e-6 }, found: "opacity after two steps of 0.05 s: \(halfway)", expected: "[0.75, 0.5]")
+            w25.equal(bordersOnScreen, NSScreen.screens.count, "border windows on screen halfway through the fade out")
+        }
+        // Act: the agent acts again before the fade has ended
+        Session.busy(true)
+        Session.act()
+        reach { self.hud.lastActivity == .performing && self.hud.borderTarget == 1 }
+        if reduceMotion {
+            w25.equal(hud.borderOpacity, 1, "opacity with Reduce motion after the agent acted again")
+        } else {
+            let turned = stepFade(steps: 1)
+            // Assert: the fade turns around from where it is
+            w25.isTrue(abs((turned.first ?? -1) - 0.75) < 1e-6, found: "opacity one step after the agent acted again: \(turned)", expected: "[0.75]: up from 0.5, not from 0")
+        }
+        report.record("W25", "a border on its way out stays on screen while it fades, and turns around from where it is when the agent acts again (at once with Reduce motion)", w25)
+        finishFade()
+
         // Arrange
         var w9 = Expectation()
         let spokenBefore = spoken.count
