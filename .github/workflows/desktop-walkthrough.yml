@@ -75,14 +75,25 @@ jobs:
       - name: The acting UI's unit and render tests
         run: scripts/hud-unit
 
-      # The real HUD in the runner's screen session, made to act and read from inside its own
-      # process (the W assertions). The captures (the R assertions) are left out here
-      - name: The acting check, read from inside the HUD
-        run: scripts/hud-acting-check --no-screen
-
       - name: The Handout renderer type-checks
         run: swiftc -typecheck handout/*.swift
 
       # macOS ships bash 3.2: the scripts must parse there
       - name: The scripts parse under /bin/bash
         run: for script in dw dw-check check typecheck-hooks hud-golden handout-check hud-unit hud-acting-check; do /bin/bash -n "scripts/$script" || exit 1; done
+
+      # The real HUD in the runner's screen session, made to act and read from inside its own
+      # process (the W assertions). The captures (the R assertions) are left out here. It is the
+      # last check of the job: when it fails, every step above has still run. The program it builds
+      # ends itself after 180 s at the latest
+      - name: The acting check, read from inside the HUD
+        run: scripts/hud-acting-check --no-screen
+
+      # A failed acting check keeps its scratch folder and names it. What the HUD under test wrote to
+      # standard error is in that folder, which goes with the runner: print it here
+      - name: The acting check's log, after a failure
+        if: failure()
+        run: |
+          for log in "${TMPDIR:-/tmp}"/tmp.*/acting.log; do
+            if [ -f "$log" ]; then echo "== $log"; cat "$log"; fi
+          done

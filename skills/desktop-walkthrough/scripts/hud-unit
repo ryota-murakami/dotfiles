@@ -14,9 +14,9 @@
 #                                      build, included), 2 for an unknown argument
 #        scripts/hud-unit -h | --help  this text
 set -u
-cd "$(dirname "$0")/.." || exit 1
 
-# The header comment above is the usage text
+# The header comment above is the usage text. It is read before the folder changes below: the script
+# may have been called by a path that is relative to the caller's folder
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 # Every argument is read before anything runs
 for argument in "$@"; do
@@ -26,6 +26,7 @@ for argument in "$@"; do
     *) echo "hud-unit: unknown argument: $argument (it takes none; -h prints this text)" >&2; usage >&2; exit 2 ;;
   esac
 done
+cd "$(dirname "$0")/.." || exit 1
 
 # The tests' last line counts the time from here, the build included
 HUD_CHECK_STARTED=$(date +%s)

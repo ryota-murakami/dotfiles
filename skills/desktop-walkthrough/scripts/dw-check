@@ -2150,18 +2150,19 @@ fi
 
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=-h and --help print a check's own usage on standard output and exit 0, and nothing runs;
-#   fails_when=the help arm is dropped or falls behind the refusal (exit 2, the usage on standard error), or a header
-#   line without its # cuts the usage short;
+#   fails_when=the help arm is dropped or falls behind the refusal (exit 2, the usage on standard error), a header
+#   line without its # cuts the usage short, or the usage is read after the script changed folder, so that a
+#   call by a relative path prints none;
 #   why_new=no case asks a check for its help: scripts/check and CI never pass -h;
 #   seam=none;
 #   no_claim=the wording between the usage's first line and its help line; the same copies stand in for the scripts
-# Arrange: the same copies
+# Arrange: the same copies, called from another folder by a relative path, as from the repository root
 # Act
-"$scratch/arguments/scripts/check" -h > "$scratch/arguments/check-help.out" 2> "$scratch/arguments/check-help.err"
+(cd "$scratch" && arguments/scripts/check -h) > "$scratch/arguments/check-help.out" 2> "$scratch/arguments/check-help.err"
 check_help_code=$?
-"$scratch/arguments/scripts/hud-unit" --help > "$scratch/arguments/unit-help.out" 2> "$scratch/arguments/unit-help.err"
+(cd "$scratch" && arguments/scripts/hud-unit --help) > "$scratch/arguments/unit-help.out" 2> "$scratch/arguments/unit-help.err"
 unit_help_code=$?
-"$scratch/arguments/scripts/hud-acting-check" -h > "$scratch/arguments/acting-help.out" 2> "$scratch/arguments/acting-help.err"
+(cd "$scratch" && arguments/scripts/hud-acting-check -h) > "$scratch/arguments/acting-help.out" 2> "$scratch/arguments/acting-help.err"
 acting_help_code=$?
 # Assert: exit 0, nothing on standard error, the usage from its first line to the line about -h itself
 if [ "$check_help_code" = 0 ] && [ ! -s "$scratch/arguments/check-help.err" ] \
@@ -2173,7 +2174,7 @@ if [ "$check_help_code" = 0 ] && [ ! -s "$scratch/arguments/check-help.err" ] \
   && [ "$acting_help_code" = 0 ] && [ ! -s "$scratch/arguments/acting-help.err" ] \
   && [ "$(head -n 1 "$scratch/arguments/acting-help.out")" = "hud-acting-check — the real HUD, made to act on a scratch state folder, read from inside its own process." ] \
   && grep -q '^ *scripts/hud-acting-check -h | --help  *this text$' "$scratch/arguments/acting-help.out"; then
-  pass "-h and --help print the usage of scripts/check, hud-unit and hud-acting-check on standard output and exit 0"
+  pass "-h and --help print the usage of scripts/check, hud-unit and hud-acting-check on standard output and exit 0, called by a relative path from another folder"
 else
   fail "-h: check exit $check_help_code, $(head -n 1 "$scratch/arguments/check-help.out") / $(head -n 1 "$scratch/arguments/check-help.err"); hud-unit exit $unit_help_code, $(head -n 1 "$scratch/arguments/unit-help.out") / $(head -n 1 "$scratch/arguments/unit-help.err"); hud-acting-check exit $acting_help_code, $(head -n 1 "$scratch/arguments/acting-help.out") / $(head -n 1 "$scratch/arguments/acting-help.err")"
 fi
@@ -2261,6 +2262,52 @@ SWIFT
     pass "a failed unit test ends hud-unit with exit 1: the test named with what it found and expected, the counts line last"
   else
     fail "a failed unit test: hud-unit exit $failing_code, $(tail -n 3 "$failing/out" | tr '\n' ' ')"
+  fi
+fi
+
+echo "== The acting check's program on a folder that is not its own"
+# Value: protects=the acting check's program refuses a folder without this run's marker and a folder a live HUD uses:
+#   S3 fails, exit 1, no HUD starts, and the folder is as it was;
+#   fails_when=one of S3's guards is dropped or loosened, so the program could start a HUD on somebody's state folder
+#   and remove that folder after a pass;
+#   why_new=every run goes through scripts/hud-acting-check, which hands the program a new folder with its marker,
+#   so only the guards' pass path ever ran;
+#   seam=none;
+#   no_claim=a first argument that is a flag and settings that arm a shortcut: there a loosened guard would start
+#   a HUD on the real state folder or take a system-wide shortcut, so those two were tried by hand only
+if ! command -v swiftc >/dev/null 2>&1; then
+  unchecked "the acting check's program refuses a folder that is not its own (swiftc is not installed)"
+else
+  # Arrange: the program as the script builds it (unoptimised: the guards run before any HUD exists)
+  refused="$scratch/refused"
+  mkdir -p "$refused/no-marker" "$refused/live"
+  program_sources=()
+  for file in hud/*.swift; do
+    [ "$file" = hud/main.swift ] || program_sources+=("$file")
+  done
+  if ! swiftc -swift-version 5 "${program_sources[@]}" hud-tests/support/*.swift hud-tests/acting/*.swift -o "$refused/program" 2> "$refused/build.log"; then
+    fail "the acting check's program did not build: $(head -n 3 "$refused/build.log" | tr '\n' ' ')"
+  else
+    # One folder holds somebody's file and no marker; the other holds this run's marker, quiet settings and
+    # the pid of a live process (this script's own)
+    printf 'somebody else wrote this\n' > "$refused/no-marker/note.txt"
+    printf 'run-of-this-case\n' > "$refused/live/.hud-acting-check"
+    printf '{"hud.toggleKey": 0, "stop.hotkey": 0}\n' > "$refused/live/settings.json"
+    printf '%s\n' "$$" > "$refused/live/hud.pid"
+    # Act
+    HUD_ACTING_CHECK_RUN=run-of-this-case "$refused/program" "$refused/no-marker" > "$refused/no-marker.out" 2>&1
+    no_marker_code=$?
+    HUD_ACTING_CHECK_RUN=run-of-this-case "$refused/program" "$refused/live" > "$refused/live.out" 2>&1
+    live_code=$?
+    # Assert: S3 fails and names the reason, exit 1, and neither folder lost or gained a file
+    if [ "$no_marker_code" = 1 ] && grep -q "^  ✗ S3 .*: no marker of this run in $refused/no-marker, expected" "$refused/no-marker.out" \
+      && [ "$(ls -A "$refused/no-marker")" = note.txt ] \
+      && [ "$live_code" = 1 ] && grep -q "^  ✗ S3 .*: a HUD is running on $refused/live (process $$), expected a folder no HUD uses" "$refused/live.out" \
+      && [ "$(ls -A "$refused/live" | tr '\n' ' ')" = ".hud-acting-check hud.pid settings.json " ]; then
+      pass "the acting check's program refuses a folder without this run's marker and a folder a live HUD uses, and leaves both as they were"
+    else
+      fail "S3 on a folder that is not its own: no marker exit $no_marker_code, $(head -n 1 "$refused/no-marker.out"); live HUD exit $live_code, $(head -n 1 "$refused/live.out")"
+    fi
   fi
 fi
 
