@@ -16,7 +16,9 @@
 #
 # Usage: scripts/hud-acting-check [--no-screen] [--keep]
 #          --no-screen   leave out the captures (the R assertions); what is read from the HUD's objects still runs
-#          --keep        keep the scratch folder after a pass too (a failed run always keeps it and prints its path)
+#          --keep        keep the scratch folder after a pass too. A run that fails after its build always
+#                        keeps it and prints its path; a build that fails (S2) prints the compiler's
+#                        errors instead and leaves no folder
 #        scripts/hud-acting-check -h | --help   this text
 #
 # Exit: 0 every assertion that was asked for held
@@ -24,11 +26,11 @@
 #       2 an unknown argument
 #       3 not checked, and nothing failed: N0, no screen session (as over ssh), or N1, the window
 #         server gives this process no captures (Screen Recording is not allowed for the terminal
-#         it runs in, or the screen is locked)
+#         it runs in)
 set -u
-cd "$(dirname "$0")/.." || exit 1
 
-# The header comment above is the usage text
+# The header comment above is the usage text. It is read before the folder changes below: the script
+# may have been called by a path that is relative to the caller's folder
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 flags=()
 for argument in "$@"; do
@@ -39,6 +41,7 @@ for argument in "$@"; do
     *) echo "hud-acting-check: unknown argument: $argument (it takes --no-screen, --keep and -h)" >&2; usage >&2; exit 2 ;;
   esac
 done
+cd "$(dirname "$0")/.." || exit 1
 
 # The check's last line counts the time from here, the build included
 HUD_CHECK_STARTED=$(date +%s)

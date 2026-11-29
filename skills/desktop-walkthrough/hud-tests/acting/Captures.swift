@@ -27,7 +27,7 @@ extension ActingCheck {
         guard CGPreflightScreenCaptureAccess() else {
             for test in pixelTests { report.notChecked(test.id, test.name) }
             return "N1, the window server gives this process no captures: allow Screen Recording for the terminal it runs in "
-                + "(System Settings, Privacy & Security, Screen & System Audio Recording), or unlock the screen, then run the check again. "
+                + "(System Settings, Privacy & Security, Screen & System Audio Recording), then run the check again. "
                 + "W was checked, R was not"
         }
         capturesAllowed = true
@@ -121,11 +121,17 @@ extension ActingCheck {
             r4.isTrue(false, found: "no capture of the bar's window", expected: "a picture of the bar")
             r6.isTrue(false, found: "no capture of the bar's window", expected: "a picture of the bar")
         }
-        // Act: a moment between two passes
-        if let resting = showLabel(atPhase: 1.7), !increaseContrast {
-            let fifths = zones(of: resting.picture, plate: plate, scale: resting.scale)
-            // Assert
-            r6.isTrue(fifths.allSatisfy { $0 <= 195 }, found: "brightness of the five fifths at 1.7 s: \(fifths)", expected: "195 or less each")
+        // Act: a moment between two passes. With Increase contrast the letters are white at every
+        // moment, and the frame above has said so
+        if !increaseContrast {
+            if let resting = showLabel(atPhase: 1.7) {
+                let fifths = zones(of: resting.picture, plate: plate, scale: resting.scale)
+                // Assert
+                r6.isTrue(fifths.allSatisfy { $0 <= 195 }, found: "brightness of the five fifths at 1.7 s: \(fifths)", expected: "195 or less each")
+            } else {
+                // A capture that did not come back is a failure, never a frame that passed unseen
+                r6.isTrue(false, found: "no capture of the bar's window at 1.7 s", expected: "a picture of the bar between two passes")
+            }
         }
         report.record(pixelTests[4].id, pixelTests[4].name, r4)
         report.record(pixelTests[5].id, pixelTests[5].name, r6)
