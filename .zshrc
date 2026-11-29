@@ -169,3 +169,14 @@ export PATH="/Users/ryotamurakami/.local/share/sentry-devenv/bin:$PATH"
 
 # Load the local 21st MCP credential.
 [[ ! -r "$HOME/.config/21st/credentials.zsh" ]] || source "$HOME/.config/21st/credentials.zsh"
+
+# >>> move-project >>>
+move_project_root=$(command claude plugin list --json | python3 -Ic '
+import json, sys
+print(next((p["installPath"] for p in json.load(sys.stdin)
+            if p["id"] == "move-project@laststance" and p["scope"] == "user" and p["enabled"]), ""))')
+if [[ -n "$move_project_root" && -r "$move_project_root/shell/claude.zsh" ]]; then
+  source "$move_project_root/shell/claude.zsh"
+fi
+unset move_project_root
+# <<< move-project <<<
