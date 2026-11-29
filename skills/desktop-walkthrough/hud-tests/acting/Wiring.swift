@@ -306,14 +306,18 @@ final class ActingCheck {
         // Assert
         w8.equal(hud.actingLabel.animates, !reduceMotion, "label animates with the setting on (Reduce motion is \(reduceMotion ? "on" : "off"))")
         w8.isTrue(labelDrew(dots: dots, centre: centre), found: "drawn after the setting came back: \(labelDrawing)", expected: "the clock's frame")
-        // The setting's entry: after the flash, in the bar's section, a toggle that is on
+        // The setting's entry: with the border's two rows (the three rows of the acting UI sit
+        // together, after the bar's own two), in the bar's section, a toggle that is on
         let ids = SettingsStore.registry.map { $0.id }
         let entry = SettingsStore.setting("bar.shimmer")
-        w8.equal(ids.firstIndex(of: "bar.shimmer"), ids.firstIndex(of: "bar.flash").map { $0 + 1 }, "place of bar.shimmer in the registry (right after bar.flash)")
+        let place = ids.firstIndex(of: "bar.shimmer") ?? -1
+        w8.equal(Array(ids[max(0, place - 1)...min(ids.count - 1, place + 1)]), ["bar.opacity", "bar.shimmer", "border.performing"],
+                 "the rows around bar.shimmer in the registry")
+        w8.equal(entry?.title, "実演中のラベルを動かす（光とドット）", "title of bar.shimmer")
         w8.equal(entry?.section, "bar", "section of bar.shimmer")
         w8.equal(entry?.defaultValue, 1, "default of bar.shimmer")
         if let entry, case .toggle = entry.kind {} else { w8.isTrue(false, found: "bar.shimmer is not a toggle", expected: "a toggle") }
-        report.record("W8", "the setting for the label's light stops it at once and starts it again, and sits after the flash setting, on by default", w8)
+        report.record("W8", "the setting for the label's motion stops it at once and starts it again, and sits with the border's settings, on by default", w8)
 
         // W18. Act: the border's switch
         var w18 = Expectation()
