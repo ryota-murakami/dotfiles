@@ -1427,7 +1427,7 @@ explain_rebuild() {
 # Words a page uses for the HUD itself mean nothing to a reader of a Handout: outside a hud-only block
 # they give a warning, never a stop. The list is kept by hand beside the labels in hud/*.swift, plus
 # the words real pages used for the surfaces (the first page of a walkthrough explains how to steer it)
-HANDOUT_HUD_WORDS="HUD|解説パネル|このパネル|右のパネル|左のパネル|ステータスバー|カードの|ミラー|緑の枠|読んだ ▼|先へ ▼|理解した|完了しました|できない・中断|質問・中断|本のボタン"
+HANDOUT_HUD_WORDS="HUD|解説パネル|このパネル|右のパネル|左のパネル|ステータスバー|カードの|ミラー|緑の枠|青い枠|読んだ ▼|先へ ▼|理解した|完了しました|できない・中断|質問・中断|本のボタン"
 
 # Print SRC's text for AUDIENCE (hud or handout) and append one line per problem to the file PROBLEMS:
 # "error<TAB>LINE<TAB>text" for a marker without its partner or written another way, and for the
