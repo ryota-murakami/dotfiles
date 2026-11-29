@@ -476,7 +476,10 @@ extension HUD {
         let raw = rawActivity()
         let now = Date()
         if raw == .performing { lastPerformingAt = now }
-        // Waiting and stopped mean it: the agent will not touch the screen until the user acts
+        // Waiting and stopped mean it: the agent will not touch the screen until the user acts. They
+        // end the hold too: other work that follows them is no pause between two performed steps,
+        // and showing it as acting would say (and tell VoiceOver) that the agent took the Mac
+        if raw == .waiting || raw == .stopped { lastPerformingAt = nil }
         if raw == .other || raw == .skill, let last = lastPerformingAt, now.timeIntervalSince(last) < 6 { return .performing }
         return raw
     }

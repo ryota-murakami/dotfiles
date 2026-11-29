@@ -519,6 +519,24 @@ final class ActingCheck {
         handoffSpoken.equal(Array(spoken[spokenBefore...]), [ActingRule.givesBackLine], "lines spoken when the agent gave the Mac back")
         report.record("W11", "VoiceOver hears who has the Mac: each takeover (at the start, after typing, after a cleared stop), the give-back, and a mode's own line when it takes the Mac away", handoffSpoken)
 
+        // W20. Arrange: the agent gave the Mac back a moment ago, well inside the six seconds for
+        // which acting is held between two performed steps
+        var w20 = Expectation()
+        let spokenBeforeOtherWork = spoken.count
+        // Act: a new turn does other work (its tool call is newer than the last action on screen)
+        Session.toolClass("other")
+        Session.busy(true)
+        let named = reach(within: 2) { self.badgeName == "状態：その他作業中" && !self.hud.stateBadge.isHidden }
+        // Assert
+        w20.isTrue(named, found: "state \(String(describing: hud.lastActivity)), badge \(badgeName), badge hidden: \(hud.stateBadge.isHidden)",
+                   expected: "the badge その他作業中: other work after a wait is not acting")
+        w20.equal(hud.borderTarget, 0, "border wanted during other work after a wait")
+        w20.equal(hud.actingLabel.isHidden, true, "plate hidden during other work after a wait")
+        w20.equal(Array(spoken[spokenBeforeOtherWork...]), [], "lines spoken during other work after a wait")
+        report.record("W20", "after the agent gave the Mac back, other work is not shown or spoken as acting", w20)
+        Session.busy(false)
+        reach { self.hud.lastActivity == .waiting }
+
         waitingPixels()
     }
 }
