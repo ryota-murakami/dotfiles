@@ -174,15 +174,20 @@ func actingRuleTests(_ report: TestReport) {
                      "under the notch: ending at the margin, reaching into it, starting at it, starting in it, inside, below it")
     }
 
-    report.test("U21", "the handoff is spoken once each way and not beside the mode's own line") { expect in
+    report.test("U21", "VoiceOver hears one line per change: the handoff each way, and the takeover first when typing ends while the agent acts") { expect in
         // Arrange
-        let cases: [(before: Bool, after: Bool, modeChanged: Bool)] = [
-            (false, true, false), (true, false, false), (false, true, true), (true, false, true), (true, true, false), (false, false, false),
+        let typing = "入力中のため、エージェントの画面操作は待機しています", narration = "Safari を開きます"
+        let cases: [(before: Bool, after: Bool, modeLine: String?)] = [
+            (false, true, nil), (true, false, nil), (true, true, nil), (false, false, nil),
+            (true, false, typing), (false, true, narration), (false, true, ""), (false, false, typing), (false, false, ""),
         ]
         // Act
-        let lines = cases.map { ActingRule.handoffLine(before: $0.before, after: $0.after, modeChanged: $0.modeChanged) ?? "nothing" }
+        let lines = cases.map { ActingRule.spokenLine(before: $0.before, after: $0.after, modeLine: $0.modeLine) ?? "nothing" }
         // Assert
-        expect.equal(lines, ["Claude が Mac を操作します", "Claude の操作が終わりました", "nothing", "nothing", "nothing", "nothing"],
-                     "lines for taking, giving back, each with a change of mode, no change while acting, no change at rest")
+        expect.equal(lines, [
+            "Claude が Mac を操作します", "Claude の操作が終わりました", "nothing", "nothing",
+            "入力中のため、エージェントの画面操作は待機しています", "Claude が Mac を操作します。Safari を開きます", "Claude が Mac を操作します",
+            "入力中のため、エージェントの画面操作は待機しています", "nothing",
+        ], "lines for: taking, giving back, no change while acting, no change at rest; typing takes the Mac away, typing ends while acting (with and without a status line), a mode changes at rest (with and without a line)")
     }
 }

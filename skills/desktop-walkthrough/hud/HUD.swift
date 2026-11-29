@@ -654,13 +654,13 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             label.stringValue = status.text
             playChangeEffect(modeChanged: modeChanged, flashColor: m == "stopped" ? .systemRed : .systemOrange,
                              base: barColor(stopped: m == "stopped"))
-            if modeChanged { announce(status.text) }
         }
         label.hole = notchHole()
         settingsButton.isActive = settingsCard.isOpen
         explainer.refresh()
         notePopup.refresh()
-        applyActivity(currentActivity(), modeChanged: modeChanged)
+        // A changed mode's line is spoken there, in one sentence with a change of hands
+        applyActivity(currentActivity(), modeLine: modeChanged ? status.text : nil)
         updateMirrorVisibility()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward
