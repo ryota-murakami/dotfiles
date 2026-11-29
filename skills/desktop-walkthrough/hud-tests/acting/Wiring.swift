@@ -566,7 +566,13 @@ final class ActingCheck {
         var w26 = Expectation()
         reach(within: 1) { !self.hud.actingLabel.isHidden }
         settings.set("bar.shimmer", 0)
-        reach(within: 1) { !self.hud.actingLabel.animates && self.labelDrew(dots: 3, centre: nil) }
+        reach(within: 1) { !self.hud.actingLabel.animates }
+        // Every drawing that is still owed (the setting's, the bar's last change of height) is made
+        // and known to be made: the clock takes a small step and the label is asked for a drawing,
+        // which carries the clock's new value. After it nothing draws the still label
+        clock.now += 0.01
+        hud.actingLabel.needsDisplay = true
+        reach(within: 1) { self.hud.actingLabel.drawn?.at == self.clock.now && self.labelDrew(dots: 3, centre: nil) }
         clock.now += 0.4
         spin(0.1)
         let drawnBeforeTheResize = hud.actingLabel.drawn?.at
