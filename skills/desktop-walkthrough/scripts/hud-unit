@@ -21,7 +21,8 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 case "${1:-}" in
   "") ;;
   -h|--help) usage; exit 0 ;;
-  *) usage; exit 2 ;;
+  # A usage error names what it did not understand, on standard error, before the usage text
+  *) echo "hud-unit: unknown argument: $1 (it takes none; -h prints this text)" >&2; usage >&2; exit 2 ;;
 esac
 
 # The tests' last line counts the time from here, the build included

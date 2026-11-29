@@ -50,14 +50,14 @@ func scratchFolderFault() -> (found: String, expected: String)? {
 ///
 /// @param reason - Why assertions were not made (N0, N1), when some were not.
 func endRun(notChecked reason: String? = nil) -> Never {
-    let status = report.finish(notChecked: reason)
-    // A failed or unfinished run keeps its evidence: captures, acting.log, build.log
-    if status == 0, !flags.contains("--keep") {
+    // A failed or unfinished run keeps its evidence (captures, acting.log, build.log) and says where,
+    // before the last line: the last line is always the one with the counts or the reason
+    if report.failed == 0, reason == nil, !flags.contains("--keep") {
         try? FileManager.default.removeItem(atPath: scratchFolder)
     } else {
         print("hud-acting-check: kept \(scratchFolder)")
     }
-    exit(status)
+    exit(report.finish(notChecked: reason))
 }
 
 // S3, before anything is created or written

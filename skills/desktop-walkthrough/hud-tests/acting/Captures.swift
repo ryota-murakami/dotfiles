@@ -26,8 +26,9 @@ extension ActingCheck {
         // N1: the one named condition for "not checked". A capture that fails for another reason is a failure of R0
         guard CGPreflightScreenCaptureAccess() else {
             for test in pixelTests { report.notChecked(test.id, test.name) }
-            return "N1, the window server gives this terminal no captures: allow it under System Settings, Privacy & Security, "
-                + "Screen & System Audio Recording (or unlock the screen), then run the check again. W was checked, R was not"
+            return "N1, the window server gives this process no captures: allow Screen Recording for the terminal it runs in "
+                + "(System Settings, Privacy & Security, Screen & System Audio Recording), or unlock the screen, then run the check again. "
+                + "W was checked, R was not"
         }
         capturesAllowed = true
 
