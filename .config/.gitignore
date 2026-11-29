@@ -13,6 +13,6 @@
 !/yazi/
 
 # Machine-specific or secret files inside the tracked folders
-btop/btop.log
+btop
 gh/hosts.yml
 credentials.json
