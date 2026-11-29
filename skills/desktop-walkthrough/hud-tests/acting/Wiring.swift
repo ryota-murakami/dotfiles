@@ -25,6 +25,8 @@ final class ActingCheck {
     let reduceMotion = DisplayOptions.reduceMotion
     let reduceTransparency = DisplayOptions.reduceTransparency
     let increaseContrast = DisplayOptions.increaseContrast
+    /// The border has its glow unless "Reduce transparency" or "Increase contrast" asks for the line alone.
+    var glowExpected: Bool { !(reduceTransparency || increaseContrast) }
     /// The bar's frame at the start: 1000 pt wide, low on the main screen, clear of the notch.
     let home: NSRect
     /// Frames read while nothing acts, compared again while acting (W4).
@@ -240,7 +242,7 @@ final class ActingCheck {
         w13.equal(hud.actingLabel.animates, !reduceMotion, "label animates (Reduce motion is \(reduceMotion ? "on" : "off"))")
         let scale = max(1, Int((NSScreen.screens.first?.backingScaleFactor ?? 1).rounded(.up)))
         let glow = borderImage(0)?.pixel(64 * scale, 10 * scale).alpha ?? 0
-        w13.equal(glow > 0, !reduceTransparency, "the image has a glow 10 pt in (Reduce transparency is \(reduceTransparency ? "on" : "off"))")
+        w13.equal(glow > 0, glowExpected, "the image has a glow 10 pt in (Reduce transparency is \(reduceTransparency ? "on" : "off"), Increase contrast is \(increaseContrast ? "on" : "off"))")
         w13.equal(hud.actingLabel.increaseContrast, increaseContrast, "label in its Increase contrast form")
         report.record("W13", "the border and the label follow Reduce motion, Reduce transparency and Increase contrast as this Mac has them", w13)
 
@@ -335,8 +337,8 @@ final class ActingCheck {
         settings.set("border.width", 2)
         reach(within: 1) { (self.borderImage(0)?.pixel(64 * scale, row).alpha ?? 255) < 255 }
         let inside = Int(borderImage(0)?.pixel(64 * scale, row).alpha ?? 255)
-        w18.isTrue(reduceTransparency ? inside == 0 : (inside > 0 && inside < 255), found: "opacity of the image 3 pt in with a line of 2 pt: \(inside)",
-                   expected: reduceTransparency ? "0 (Reduce transparency: no glow)" : "the glow, between 1 and 254")
+        w18.isTrue(glowExpected ? (inside > 0 && inside < 255) : inside == 0, found: "opacity of the image 3 pt in with a line of 2 pt: \(inside)",
+                   expected: glowExpected ? "the glow, between 1 and 254" : "0 (Reduce transparency or Increase contrast: no glow)")
         report.record("W18", "the border's settings reach it at once: its switch takes it away and brings it back, its width builds a new image", w18)
     }
 

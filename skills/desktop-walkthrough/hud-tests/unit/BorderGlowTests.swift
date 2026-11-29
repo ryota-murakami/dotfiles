@@ -1,7 +1,19 @@
-// Unit tests of hud/BorderGlow.swift (U11 to U17): the border's line, its glow, its rounded
-// outline, the stretchable image and the fade. Expected values of the opacity are compared within
+// Unit tests of hud/BorderGlow.swift (U11 to U17, U22): the border's line, its glow, its rounded
+// outline, the stretchable image, the fade, and when the glow is left out. Expected values of the opacity are compared within
 // 0.0005, other decimals within 1e-9 unless a test says otherwise.
 import Foundation
+
+/// U22: the display settings that ask for the line alone. Printed after U21.
+func borderGlowFormTests(_ report: TestReport) {
+    report.test("U22", "with Reduce transparency or Increase contrast the border is the line alone") { expect in
+        // Arrange
+        let cases: [(reduceTransparency: Bool, increaseContrast: Bool)] = [(false, false), (true, false), (false, true), (true, true)]
+        // Act
+        let glows = cases.map { BorderGlow.glows(reduceTransparency: $0.reduceTransparency, increaseContrast: $0.increaseContrast) }
+        // Assert
+        expect.equal(glows, [true, false, false, false], "glow with neither setting, Reduce transparency, Increase contrast, both")
+    }
+}
 
 /// U11 to U17: the screen border's shape, fall-off, image and fade.
 func borderGlowTests(_ report: TestReport) {

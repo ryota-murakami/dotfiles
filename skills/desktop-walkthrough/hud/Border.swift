@@ -12,7 +12,7 @@ struct BorderImageKey: Equatable {
     let scale: Int
     /// Width of the opaque line, in points.
     let lineWidth: Double
-    /// False with "Reduce transparency": the line alone.
+    /// False with "Reduce transparency" or "Increase contrast": the line alone.
     let glow: Bool
 }
 
@@ -91,7 +91,9 @@ extension HUD {
     /// @param screen - The screen the window surrounds.
     private func applyBorderImage(at index: Int, on screen: NSScreen) {
         let key = BorderImageKey(scale: max(1, Int(screen.backingScaleFactor.rounded(.up))),
-                                 lineWidth: Double(performingBorderWidth(on: screen)), glow: !DisplayOptions.reduceTransparency)
+                                 lineWidth: Double(performingBorderWidth(on: screen)),
+                                 glow: BorderGlow.glows(reduceTransparency: DisplayOptions.reduceTransparency,
+                                                        increaseContrast: DisplayOptions.increaseContrast))
         guard performingBorderImages[index] != key, let layer = performingBorders[index].contentView?.layer else { return }
         let side = Int(BorderGlow.side) * key.scale
         let bytes = Data(BorderGlow.pixels(scale: key.scale, lineWidth: key.lineWidth, glow: key.glow))
