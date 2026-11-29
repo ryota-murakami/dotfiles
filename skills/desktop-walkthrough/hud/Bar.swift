@@ -517,16 +517,17 @@ extension HUD {
     /// stays the same; only the stop button and the badge follow the state alone.
     ///
     /// @param activity - The session's state ({@link HUD.currentActivity}).
-    /// @param modeChanged - True when the HUD's mode changed in this refresh: it has spoken its own line.
-    func applyActivity(_ activity: Activity, modeChanged: Bool) {
+    /// @param modeLine - The status line of a mode that changed in this refresh (stopped, typing,
+    ///   running again); nil when the mode did not change.
+    func applyActivity(_ activity: Activity, modeLine: String?) {
         let changed = activity != lastActivity
         lastActivity = activity
         // Every tick: a screen that was connected or rearranged gets its border too
         updatePerformingBorder()
         updateActingLabelVisibility()
-        // The handoff is said once each way, and not beside the line of a changed mode
+        // One line for VoiceOver per refresh: a change of hands, a changed mode's own line, or both
         let handoff = ActingRule.handoff(performing: activity == .performing, typing: lastMode == "typing")
-        if let line = ActingRule.handoffLine(before: lastHandoff, after: handoff, modeChanged: modeChanged) { announce(line) }
+        if let line = ActingRule.spokenLine(before: lastHandoff, after: handoff, modeLine: modeLine) { announce(line) }
         lastHandoff = handoff
         guard changed else { return }
         let button = activity == .performing || activity == .stopped

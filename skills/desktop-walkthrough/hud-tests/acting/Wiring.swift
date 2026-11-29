@@ -350,6 +350,8 @@ final class ActingCheck {
         hud.input.stringValue = "a draft"
         let typing = reach { exists(typingPath) && self.hud.lastMode == "typing" && self.hud.actingLabel.isHidden }
         finishFade()
+        let saidWhenTypingBegan = Array(spoken[spokenBefore...])
+        let spokenBeforeTheEnd = spoken.count
         // Assert
         w7.isTrue(typing, found: "typing file: \(exists(typingPath)), mode \(hud.lastMode), plate hidden: \(hud.actingLabel.isHidden)", expected: "the HUD's own typing file, the mode typing, the plate hidden")
         w7.equal(hud.borderTarget, 0, "border wanted while typing")
@@ -365,10 +367,11 @@ final class ActingCheck {
         w7.equal(bordersOnScreen, NSScreen.screens.count, "border windows on screen after typing")
         report.record("W7", "while the user types in the Mirror neither the border nor the plate shows, and the stop button stays", w7)
 
-        // W11, in between. Assert: the mode's own line was said, the handoff's was not
-        let lines = Array(spoken[spokenBefore...])
-        handoffSpoken.isTrue(!lines.contains(ActingRule.takesLine) && !lines.contains(ActingRule.givesBackLine),
-                             found: "lines spoken around typing: \(lines)", expected: "no handoff line beside the mode's own")
+        // W11, in between. Assert: typing takes the Mac away in the mode's own line; when it ends
+        // while the agent acts, the takeover is said first, in one line with the status
+        handoffSpoken.equal(saidWhenTypingBegan, ["入力中のため、エージェントの画面操作は待機しています"], "lines spoken when the user began to type")
+        handoffSpoken.equal(Array(spoken[spokenBeforeTheEnd...]), ["Claude が Mac を操作します。The acting check is running"],
+                            "lines spoken when the user stopped typing while the agent acts")
     }
 
     // MARK: E, stopped
@@ -383,6 +386,8 @@ final class ActingCheck {
         let stopped = reach { self.hud.lastActivity == .stopped && self.hud.actingLabel.isHidden }
         finishFade()
         hud.box.layoutSubtreeIfNeeded()
+        let saidWhenStopped = Array(spoken[spokenBefore...])
+        let spokenBeforeTheEnd = spoken.count
         // Assert
         w15.isTrue(stopped, found: "state \(String(describing: hud.lastActivity)), plate hidden: \(hud.actingLabel.isHidden)", expected: "stopped with the plate hidden")
         w15.equal(hud.stopButton.isHidden, false, "stop button hidden while stopped")
@@ -401,10 +406,11 @@ final class ActingCheck {
         w15.equal(hud.stopButton.attributedTitle.string.trimmingCharacters(in: .whitespaces), "停止", "the button's title after the stop was cleared")
         report.record("W15", "stopped while acting: the 解除 button alone, no border, no plate, and the slot keeps its width", w15)
 
-        // W11, in between
-        let lines = Array(spoken[spokenBefore...])
-        handoffSpoken.isTrue(!lines.contains(ActingRule.takesLine) && !lines.contains(ActingRule.givesBackLine),
-                             found: "lines spoken around the stop: \(lines)", expected: "no handoff line beside the mode's own")
+        // W11, in between. Assert: the stop speaks its own line; the cleared stop, with the agent
+        // acting again, says the takeover first
+        handoffSpoken.equal(saidWhenStopped, ["停止しました。ミラーの入力欄からメッセージを送ると再開します"], "lines spoken when the agent was stopped")
+        handoffSpoken.equal(Array(spoken[spokenBeforeTheEnd...]), ["Claude が Mac を操作します。The acting check is running"],
+                            "lines spoken when the stop was cleared and the agent acts again")
     }
 
     // MARK: F, the bar's size and place
@@ -511,7 +517,7 @@ final class ActingCheck {
 
         // W11, second half. Assert
         handoffSpoken.equal(Array(spoken[spokenBefore...]), [ActingRule.givesBackLine], "lines spoken when the agent gave the Mac back")
-        report.record("W11", "the handoff is spoken once each way, and not beside the line of a changed mode", handoffSpoken)
+        report.record("W11", "VoiceOver hears who has the Mac: each takeover (at the start, after typing, after a cleared stop), the give-back, and a mode's own line when it takes the Mac away", handoffSpoken)
 
         waitingPixels()
     }

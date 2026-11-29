@@ -159,18 +159,37 @@ enum ActingRule {
         plate.intersects(notch.insetBy(dx: -margin, dy: 0))
     }
 
-    /// The line VoiceOver hears when control of the Mac changes hands.
+    /// The one line VoiceOver hears at a refresh: control of the Mac changing hands, a changed
+    /// mode's own line, or both in one sentence.
     ///
-    /// A change of mode (stopped, the user typing) speaks its own line in the same refresh, and two
-    /// lines at once would talk over each other, so nothing is said then.
+    /// Why one line: two announcements in the same refresh talk over each other. A mode that takes
+    /// the Mac away (the user types, the user stops the agent) says so in its own line, so the
+    /// handoff's line is left out. A mode that gives it back (typing ended while the agent still
+    /// acts) only brings the agent's status line, which does not say who has the Mac: the takeover
+    /// is said first, because the agent's next key press may be a moment away.
+    /// Called by {@link HUD.applyActivity} on every refresh tick.
     ///
     /// @param before - {@link ActingRule.handoff} at the previous refresh.
     /// @param after - {@link ActingRule.handoff} now.
-    /// @param modeChanged - The HUD's mode changed in this refresh.
-    /// @returns The line to announce, or nil when nothing changed or the mode's own line is spoken.
-    static func handoffLine(before: Bool, after: Bool, modeChanged: Bool) -> String? {
-        guard before != after, !modeChanged else { return nil }
-        return after ? takesLine : givesBackLine
+    /// @param modeLine - The status line of a mode that changed in this refresh; nil when the mode did not change.
+    /// @returns The line to announce, or nil when there is nothing to say.
+    ///
+    /// @example
+    /// ```swift
+    /// ActingRule.spokenLine(before: false, after: true, modeLine: "Safari を開きます")
+    /// // "Claude が Mac を操作します。Safari を開きます"
+    /// ```
+    static func spokenLine(before: Bool, after: Bool, modeLine: String?) -> String? {
+        let takes = !before && after
+        // The mode did not change: only a change of hands is said
+        guard let modeLine else {
+            if takes { return takesLine }
+            return before && !after ? givesBackLine : nil
+        }
+        // The mode changed and the agent takes the Mac: the takeover first, then the mode's line
+        if takes { return modeLine.isEmpty ? takesLine : takesLine + "。" + modeLine }
+        // The mode changed otherwise: its own line says what happened
+        return modeLine.isEmpty ? nil : modeLine
     }
 }
 
