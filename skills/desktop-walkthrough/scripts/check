@@ -18,13 +18,15 @@ failed=""
 # The header comment above is the usage text
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 screen=0
-case "${1:-}" in
-  "") ;;
-  --screen) screen=1 ;;
-  -h|--help) usage; exit 0 ;;
-  # A usage error names what it did not understand, on standard error, before the usage text
-  *) echo "check: unknown argument: $1 (it takes --screen and -h)" >&2; usage >&2; exit 2 ;;
-esac
+# Every argument is read before anything runs: a mistyped one after --screen stops the run too
+for argument in "$@"; do
+  case "$argument" in
+    --screen) screen=1 ;;
+    -h|--help) usage; exit 0 ;;
+    # A usage error names what it did not understand, on standard error, before the usage text
+    *) echo "check: unknown argument: $argument (it takes --screen and -h)" >&2; usage >&2; exit 2 ;;
+  esac
+done
 
 # Run one named check; remember its name when it fails
 run() {
