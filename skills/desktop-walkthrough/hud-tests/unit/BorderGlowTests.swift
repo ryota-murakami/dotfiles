@@ -1,5 +1,5 @@
-// Unit tests of hud/BorderGlow.swift (U11 to U17, U22): the border's line, its glow, its rounded
-// outline, the stretchable image, the fade, and when the glow is left out. Expected values of the opacity are compared within
+// Unit tests of hud/BorderGlow.swift (U11 to U17, U22, U23): the border's line, its glow, its rounded
+// outline, the stretchable image (on a Retina screen too), the fade, and when the glow is left out. Expected values of the opacity are compared within
 // 0.0005, other decimals within 1e-9 unless a test says otherwise.
 import Foundation
 
@@ -12,6 +12,38 @@ func borderGlowFormTests(_ report: TestReport) {
         let glows = cases.map { BorderGlow.glows(reduceTransparency: $0.reduceTransparency, increaseContrast: $0.increaseContrast) }
         // Assert
         expect.equal(glows, [true, false, false, false], "glow with neither setting, Reduce transparency, Increase contrast, both")
+    }
+}
+
+/// U23: the border's image on a Retina screen. Printed after U22.
+func borderGlowRetinaTests(_ report: TestReport) {
+    // Written by the coverage audit of /gstack-ship.
+    // Value: protects=on a Retina screen the border's image is 258 px square, its line solid from the outermost pixel
+    //   row and 2 pt (4 px) thick, its middle clear;
+    //   fails_when=pixels() stops dividing pixel centres by the scale or scaling the edge coverage, so a Retina border
+    //   shifts or its outer row turns translucent;
+    //   why_new=U16 draws at scale 1, where both are identities; W12, W13 and W18 reach scale 2 only on a Retina screen
+    //   (scripts/check runs them only with --screen), and never read the outermost row;
+    //   seam=none;
+    //   no_claim=what the window server shows on screen (R1 to R3 capture that); the image's bytes only
+    report.test("U23", "on a Retina screen the border's image has twice the pixels, and its line is solid from the screen's edge and 2 points thick") { expect in
+        // Arrange
+        let side = 258
+        // Act
+        let bytes = BorderGlow.pixels(scale: 2, lineWidth: 2, glow: true)
+        func pixel(_ column: Int, _ row: Int) -> [Int] {
+            let offset = (row * side + column) * 4
+            return bytes[offset..<(offset + 4)].map { Int($0) }
+        }
+        let justInsideTheLine = pixel(128, 4)
+        // Assert
+        expect.equal(bytes.count, 258 * 258 * 4, "bytes of the image")
+        expect.equal(pixel(0, 0), [0, 0, 0, 0], "pixel outside the corner")
+        expect.equal(pixel(128, 0), [64, 156, 255, 255], "outermost pixel row, at the screen's edge")
+        expect.equal(pixel(128, 3), [64, 156, 255, 255], "fourth pixel row, the line's last half point")
+        expect.isTrue(zip(justInsideTheLine, [24, 59, 96, 96]).allSatisfy { abs($0 - $1) <= 1 },
+                      found: "fifth pixel row, just inside the line: \(justInsideTheLine)", expected: "[24, 59, 96, 96] with each byte within 1")
+        expect.equal(pixel(128, 128), [0, 0, 0, 0], "pixel in the middle")
     }
 }
 

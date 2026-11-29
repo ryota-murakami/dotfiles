@@ -1,4 +1,4 @@
-// Render tests of hud/ActingLabel.swift (V1 to V7): the plate and its label drawn off screen at
+// Render tests of hud/ActingLabel.swift (V1 to V8): the plate and its label drawn off screen at
 // scale 2, with the clock set by the test. The five zones are five equal parts of the text's
 // width, and a zone's brightness is the largest channel value of any pixel in it.
 import AppKit
@@ -44,7 +44,7 @@ private func zone(_ number: Int) -> Range<Int> {
 /// Brightness of each of the five zones.
 private func zones(_ grid: PixelGrid) -> [Int] { (1...5).map { grid.brightness(columns: zone($0)) } }
 
-/// V1 to V7: what the acting label draws.
+/// V1 to V8: what the acting label draws.
 func actingLabelRenderTests(_ report: TestReport) {
     report.test("V1", "the light is in the middle of the label halfway through a pass") { expect in
         // Arrange
@@ -159,5 +159,34 @@ func actingLabelRenderTests(_ report: TestReport) {
         let contrast = (brightest + 0.05) / (luminance(25, 31, 47) + 0.05)
         expect.isTrue(contrast >= 4.5, found: "contrast of the brightest resting letter against the plate: \(String(format: "%.2f", contrast)):1",
                       expected: "4.5:1 or more")
+    }
+
+    // Written by the coverage audit of /gstack-ship.
+    // Value: protects=the acting label starts over each time it shows again: no dots and nothing lit at the moment
+    //   it reappears, whatever its clock says;
+    //   fails_when=the label's isHidden override stops calling restart() on showing, so the label reappears mid-pass
+    //   with dots and the band lit;
+    //   why_new=V1 to V7 restart the label by hand, and W5, W6, W8 and R6 read every moment from shownAt, so a label
+    //   that never starts over passes them;
+    //   seam=none;
+    //   no_claim=when the HUD hides and shows the plate (W2, W7, W15 read that); one label drawn off screen on a test clock
+    report.test("V8", "the label starts over each time it shows again: no dots and nothing lit at the moment it reappears") { expect in
+        // Arrange: a label that appeared at 0 s and was then hidden; at 1.0 s, where it shows again, a label
+        // that had run on would draw two dots and the band at its far end
+        let made = makeLabel()
+        made.label.isHidden = true
+        made.clock.value = 1.0
+        let newlyShown = draw(makeLabel(), at: 0)
+        // Act
+        made.label.isHidden = false
+        let grid = draw(made, at: 1.0)
+        // Assert
+        guard let grid, let newlyShown else { return expect.isTrue(false, found: "no drawing", expected: "bitmaps of the label") }
+        expect.equal(made.label.drawn?.dots ?? -1, 0, "dots drawn the moment it showed again")
+        expect.near(made.label.drawn?.centre ?? .nan, -0.21, within: 1e-9, "band centre drawn the moment it showed again")
+        let brightest = zones(grid).max() ?? 0
+        expect.isTrue(brightest <= 180, found: "brightest zone the moment it showed again: \(brightest)", expected: "180 or less")
+        expect.equal(grid.inkedColumns(above: inkLevel)?.last ?? -1, newlyShown.inkedColumns(above: inkLevel)?.last ?? -2,
+                     "last inked column (as wide as a newly shown label's, without dots)")
     }
 }
