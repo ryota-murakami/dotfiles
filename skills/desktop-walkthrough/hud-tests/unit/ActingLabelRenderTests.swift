@@ -99,7 +99,7 @@ func actingLabelRenderTests(_ report: TestReport) {
         expect.isTrue(brightest <= 180, found: "brightest zone of the static form: \(brightest)", expected: "180 or less")
     }
 
-    report.test("V5", "with Increase contrast the label is white at rest and the plate has an outline") { expect in
+    report.test("V5", "with Increase contrast the label is white at rest and the plate's rim is strong; without it the rim is faint") { expect in
         // Arrange
         let contrast = makeLabel(increaseContrast: true)
         let plain = makeLabel()
@@ -110,8 +110,9 @@ func actingLabelRenderTests(_ report: TestReport) {
         guard let grid, let plainGrid else { return expect.isTrue(false, found: "no drawing", expected: "bitmaps of the label") }
         expect.equal(zones(grid), [255, 255, 255, 255, 255], "brightness of the five zones at rest")
         let edge = grid.pixel(1, grid.height / 2), plainEdge = plainGrid.pixel(1, plainGrid.height / 2)
-        expect.isTrue(edge.red >= 120, found: "red of the plate's left edge with Increase contrast: \(edge.red)", expected: "120 or more (an outline)")
-        expect.equal(Int(plainEdge.red), 25, "red of the plate's left edge without it")
+        expect.isTrue(edge.red >= 120, found: "red of the plate's left edge with Increase contrast: \(edge.red)", expected: "120 or more (a strong rim)")
+        expect.isTrue((45...75).contains(Int(plainEdge.red)), found: "red of the plate's left edge without it: \(plainEdge.red)",
+                      expected: "45 to 75 (a faint rim of white at 14% over the plate's 25)")
     }
 
     report.test("V6", "the plate is a dark, opaque capsule around the text") { expect in
