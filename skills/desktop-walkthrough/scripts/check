@@ -157,7 +157,7 @@ fi
 run "bash 3.2: brace a variable followed by a multibyte character" multibyte_after_variable
 run "HUD: swiftc -typecheck" swiftc -typecheck hud/*.swift
 run "HUD acting check: swiftc -typecheck" acting_check_types
-# The acting UI's rules and the label's drawing, off screen (U1 to U21, V1 to V7)
+# The acting UI's rules and the label's drawing, off screen (the U and V tests)
 run "HUD: unit and render tests of the acting UI" scripts/hud-unit
 run "Handout renderer: swiftc -typecheck" swiftc -typecheck handout/*.swift
 run "Handout: codes, SKILL.md table and marker agree" handout_contract

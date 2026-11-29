@@ -4,7 +4,7 @@
 # Why it exists: the HUD's Swift had no tests, and how the border falls off, when the label shows and
 # what it draws are rules a check can read without a screen. This script compiles the three files
 # that hold them (hud/ActingRules.swift, hud/BorderGlow.swift, hud/ActingLabel.swift) with the tests
-# in hud-tests/unit and runs the result: U1 to U21 call the plain functions, V1 to V7 draw the label
+# in hud-tests/unit and runs the result: the U tests call the plain functions, the V tests draw the label
 # off screen. It needs no screen and no permission, so it runs in CI and over ssh too.
 # references/developing.md, "Checks for the acting UI", says what each id covers.
 #
