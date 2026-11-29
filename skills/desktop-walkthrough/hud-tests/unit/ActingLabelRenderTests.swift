@@ -1,0 +1,162 @@
+// Render tests of hud/ActingLabel.swift (V1 to V7): the plate and its label drawn off screen at
+// scale 2, with the clock set by the test. The five zones are five equal parts of the text's
+// width, and a zone's brightness is the largest channel value of any pixel in it.
+import AppKit
+
+/// Pixels per point of every drawing below.
+private let scale = 2
+/// Height of the bar's controls on a bar of the default height, in points.
+private let controlHeight: CGFloat = 36
+/// A channel value above which a pixel is ink: the plate's fill is at most 47, a letter's core 150 or more.
+private let inkLevel = 100
+
+/// A label with a clock the test sets: the label appeared at 0, and `clock.value` is now.
+private final class Clock { var value = 0.0 }
+
+/// Make a label as the HUD does, on a clock that stands at 0.
+///
+/// @param animates - False for the static form (the setting off, or Reduce motion).
+/// @param increaseContrast - True for the Increase contrast form.
+/// @returns The label and the clock that drives it.
+private func makeLabel(animates: Bool = true, increaseContrast: Bool = false) -> (label: ActingLabel, clock: Clock) {
+    let clock = Clock()
+    let label = ActingLabel(frame: NSRect(x: 0, y: 0, width: ActingLabel.plateWidth, height: controlHeight))
+    label.animates = animates
+    label.increaseContrast = increaseContrast
+    label.now = { clock.value }
+    label.restart()
+    return (label, clock)
+}
+
+/// Draw the label at a moment of its clock.
+private func draw(_ made: (label: ActingLabel, clock: Clock), at moment: Double) -> PixelGrid? {
+    made.clock.value = moment
+    return PixelGrid.drawing(of: made.label, scale: scale)
+}
+
+/// Columns of one of the five zones of the text, 1 to 5.
+private func zone(_ number: Int) -> Range<Int> {
+    let first = TrailingSlot.plateInset * Double(scale)
+    let width = ActingLabel.textWidth * Double(scale)
+    return Int(first + width * Double(number - 1) / 5)..<Int(first + width * Double(number) / 5)
+}
+
+/// Brightness of each of the five zones.
+private func zones(_ grid: PixelGrid) -> [Int] { (1...5).map { grid.brightness(columns: zone($0)) } }
+
+/// V1 to V7: what the acting label draws.
+func actingLabelRenderTests(_ report: TestReport) {
+    report.test("V1", "the light is in the middle of the label halfway through a pass") { expect in
+        // Arrange
+        let label = makeLabel()
+        // Act
+        let grid = draw(label, at: 0.6)
+        // Assert
+        guard let grid else { return expect.isTrue(false, found: "no drawing", expected: "a bitmap of the label") }
+        let brightness = zones(grid)
+        expect.isTrue(brightness[2] >= 235, found: "middle zone at 0.6 s: \(brightness[2])", expected: "235 or more")
+        expect.isTrue(brightness[0] <= 180 && brightness[4] <= 180, found: "first and last zone at 0.6 s: \(brightness[0]), \(brightness[4])",
+                      expected: "180 or less each")
+    }
+
+    report.test("V2", "nothing is lit between two passes") { expect in
+        // Arrange
+        let label = makeLabel()
+        // Act
+        let grid = draw(label, at: 1.7)
+        // Assert
+        guard let grid else { return expect.isTrue(false, found: "no drawing", expected: "a bitmap of the label") }
+        let brightest = zones(grid).max() ?? 0
+        expect.isTrue(brightest <= 180, found: "brightest zone at 1.7 s: \(brightest)", expected: "180 or less")
+    }
+
+    report.test("V3", "the dots come one by one and the words do not move") { expect in
+        // Arrange
+        let label = makeLabel()
+        // Act
+        let inked = [0.0, 0.4, 0.8, 1.2].map { draw(label, at: $0)?.inkedColumns(above: inkLevel) }
+        // Assert
+        guard inked.allSatisfy({ $0 != nil }) else { return expect.isTrue(false, found: "a drawing without ink", expected: "four drawings of the text") }
+        let firsts = inked.map { $0!.first }, lasts = inked.map { $0!.last }
+        expect.isTrue(Set(firsts).count == 1, found: "first inked column at 0, 0.4, 0.8 and 1.2 s: \(firsts)", expected: "the same column each time")
+        expect.isTrue(lasts[0] < lasts[1] && lasts[1] < lasts[2] && lasts[2] < lasts[3],
+                      found: "last inked column at 0, 0.4, 0.8 and 1.2 s: \(lasts)", expected: "a wider text at every step")
+    }
+
+    report.test("V4", "the label stands still when it does not animate") { expect in
+        // Arrange
+        let still = makeLabel(animates: false)
+        let animated = makeLabel()
+        // Act
+        let atStart = draw(still, at: 0)
+        let later = draw(still, at: 0.6)
+        let threeDots = draw(animated, at: 1.2)
+        // Assert
+        guard let atStart, let later, let threeDots else { return expect.isTrue(false, found: "no drawing", expected: "bitmaps of the label") }
+        expect.isTrue(atStart == later, found: "the drawings at 0 and 0.6 s differ", expected: "the same drawing")
+        expect.equal(later.inkedColumns(above: inkLevel)?.last ?? -1, threeDots.inkedColumns(above: inkLevel)?.last ?? -2, "last inked column (as wide as three dots)")
+        let brightest = zones(later).max() ?? 0
+        expect.isTrue(brightest <= 180, found: "brightest zone of the static form: \(brightest)", expected: "180 or less")
+    }
+
+    report.test("V5", "with Increase contrast the label is white at rest and the plate has an outline") { expect in
+        // Arrange
+        let contrast = makeLabel(increaseContrast: true)
+        let plain = makeLabel()
+        // Act
+        let grid = draw(contrast, at: 1.7)
+        let plainGrid = draw(plain, at: 1.7)
+        // Assert
+        guard let grid, let plainGrid else { return expect.isTrue(false, found: "no drawing", expected: "bitmaps of the label") }
+        expect.equal(zones(grid), [255, 255, 255, 255, 255], "brightness of the five zones at rest")
+        let edge = grid.pixel(1, grid.height / 2), plainEdge = plainGrid.pixel(1, plainGrid.height / 2)
+        expect.isTrue(edge.red >= 120, found: "red of the plate's left edge with Increase contrast: \(edge.red)", expected: "120 or more (an outline)")
+        expect.equal(Int(plainEdge.red), 25, "red of the plate's left edge without it")
+    }
+
+    report.test("V6", "the plate is a dark, opaque capsule around the text") { expect in
+        // Arrange
+        let label = makeLabel()
+        // Act
+        let grid = draw(label, at: 1.7)
+        // Assert
+        guard let grid else { return expect.isTrue(false, found: "no drawing", expected: "a bitmap of the label") }
+        expect.near(Double(ActingLabel.plateWidth), 145, within: 2, "plate width in points")
+        expect.equal(grid.height, 72, "height of the drawing in pixels (36 pt)")
+        let fourPointsIn = grid.pixel(4 * scale, grid.height / 2)
+        expect.equal([fourPointsIn.red, fourPointsIn.green, fourPointsIn.blue, fourPointsIn.alpha], [25, 31, 47, 255], "pixel 4 pt in at half height")
+        let farEnd = grid.pixel(grid.width - 1 - 4 * scale, grid.height / 2)
+        expect.equal([farEnd.red, farEnd.green, farEnd.blue, farEnd.alpha], [25, 31, 47, 255], "pixel 4 pt before the right end")
+        let top = grid.pixel(grid.width / 2, 0), bottom = grid.pixel(grid.width / 2, grid.height - 1)
+        expect.equal([top.alpha, bottom.alpha], [255, 255], "opacity at the top and the bottom of the middle column")
+        let corners = [grid.pixel(0, 0), grid.pixel(grid.width - 1, 0), grid.pixel(0, grid.height - 1), grid.pixel(grid.width - 1, grid.height - 1)]
+        expect.equal(corners.map { $0.alpha }, [0, 0, 0, 0], "opacity of the four corner pixels")
+    }
+
+    report.test("V7", "the resting letters can be read on the plate") { expect in
+        // Arrange
+        let label = makeLabel()
+        /// Relative luminance of an sRGB colour, as WCAG defines it.
+        func luminance(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> Double {
+            func linear(_ channel: UInt8) -> Double {
+                let value = Double(channel) / 255
+                return value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        }
+        // Act
+        let grid = draw(label, at: 1.7)
+        // Assert
+        guard let grid else { return expect.isTrue(false, found: "no drawing", expected: "a bitmap of the label") }
+        var brightest = 0.0
+        for y in 0..<grid.height {
+            for x in zone(1).lowerBound..<zone(5).upperBound {
+                let pixel = grid.pixel(x, y)
+                brightest = max(brightest, luminance(pixel.red, pixel.green, pixel.blue))
+            }
+        }
+        let contrast = (brightest + 0.05) / (luminance(25, 31, 47) + 0.05)
+        expect.isTrue(contrast >= 4.5, found: "contrast of the brightest resting letter against the plate: \(String(format: "%.2f", contrast)):1",
+                      expected: "4.5:1 or more")
+    }
+}
