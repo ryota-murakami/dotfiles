@@ -130,7 +130,8 @@ gate() {
 # Why: gate() asks once, before a command starts. dw front then works on for about 10 s when the window does
 # not come to the front, and a user who began to type meanwhile lost the focus to its next step. It ends where
 # gate() waits: what they write may change what the agent is to do, and the agent reads it only once the
-# command is over. Called by cmd_front and dock_click right before each step that takes the focus.
+# command is over. Called by cmd_front and dock_click right before each step that takes the focus, and by
+# cmd_front while it waits for an app and before it answers.
 yield_to_user() {
   if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
   # As in gate(): a flag left by a HUD that is gone is stale
@@ -1132,7 +1133,7 @@ dock_click() {
 }
 
 cmd_front() {
-  local target="${1:?usage: dw front <w-ID|App> [App]}" app="${2:-}" i
+  local target="${1:?usage: dw front <w-ID|App> [App]}" app="${2:-}" i front=""
   gate; mark_action
   # Each step below that takes the focus gives way first: the user may have begun to type meanwhile
   if [[ "$target" == w-* ]]; then
@@ -1151,9 +1152,12 @@ cmd_front() {
     fi
   elif ! is_focused "$target"; then
     dock_click "$target" || { yield_to_user; ad launch "$target" --activate >/dev/null 2>&1; }
-    for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; is_focused "$target" && break; done
+    for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; is_focused "$target" && break; yield_to_user; done
   fi
-  is_focused "$target" || die "could not bring $target to the front (focused: $(focused_brief))"
+  # So does the answer: while the user types, the HUD is in front, and a target that is not there failed at nothing
+  is_focused "$target" && front=1
+  yield_to_user
+  [ -n "$front" ] || die "could not bring $target to the front (focused: $(focused_brief))"
   echo "front: $(focused_brief)"
 }
 

@@ -356,16 +356,23 @@ front_acts() {
 
 # Two cases for dw front with the arguments that follow WAY and ACTS. Nobody types: the calls that take the
 # focus are ACTS (the "act" lines of front_with_stand_ins, each ended by ";"), and they bring WAY to the front.
-# And the user begins to type, or presses stop, before dw front's first call, during each call and in each
-# pause: no later call takes the focus. How often dw front looks (focus, Dock, windows) and pauses is its own
-# business.
+# And the user begins to type (for long or briefly), or presses stop, before dw front's first call, during each
+# call and in each pause: it ends, also after its last step, and no later call takes the focus. Only a message
+# that is done while the gate waits at the start lets it go on. How often dw front looks (focus, Dock, windows)
+# and pauses is its own business.
 #
 # Value (coverage audit of /gstack-ship, the moment before the first call): protects=a user who already types, or
 # has pressed stop, when dw front starts keeps the focus; fails_when=dw front's own gate is dropped because each
 # step gives way by itself, or it no longer waits; why_new=the user acted during a call only, so no case had them
 # there before dw front; seam=none; no_claim=the HUD writing the typing and stop files (stand-ins write them)
+#
+# Value (review of /gstack-ship, the moments after the last step, and a user who types briefly): protects=a user
+# who types, or has pressed stop, is never answered with success or failure, and dw front ends for them, where
+# the gate would wait and go on; fails_when=the answer no longer gives way, or gate stands where yield_to_user
+# does; why_new=exit 0 was wanted there, and a user who types on ends both ways with 75; seam=none; no_claim=what
+# is in front on a real Mac while the user types
 check_front() {
-  local way="$1" acts="$2" call user at by_then wanted broken=""
+  local way="$1" acts="$2" call user at by_then wanted acts_wanted broken=""
   local -a calls
   shift 2
   # Act: nobody types
@@ -380,28 +387,31 @@ check_front() {
   # The calls it made: during each of them, the user acts below
   calls=()
   while IFS= read -r call; do calls+=("$call"); done < "$scratch/front-calls"
-  for user in types stops; do
+  for user in types stops types-briefly; do
     by_then=""
     for ((at = 0; at <= ${#calls[@]}; at++)); do
       # Arrange: what took the focus by then, the call the user acts during included
       if [ "$at" -gt 0 ] && [[ "${calls[at - 1]}" == "act "* ]]; then by_then="$by_then${calls[at - 1]};"; fi
       wanted=75
-      [ "$user" = stops ] && wanted=130
-      # No step is left to give way (before the first call, the gate is still to come)
-      if [ "$at" -gt 0 ] && [ "$by_then" = "$acts" ]; then wanted=0; fi
+      acts_wanted=$by_then
+      case "$user:$at" in
+        stops:*) wanted=130 ;;
+        # The gate is still to come: it waits until they are done, and all the steps follow
+        types-briefly:0) wanted=0; acts_wanted=$acts ;;
+      esac
       # Act
       DW_CHECK_FRONT_AT=$at DW_CHECK_FRONT_USER=$user in_dw front_with_stand_ins cmd_front "$@"
       front_acts
       # Assert
-      if [ "$code" != "$wanted" ] || [ "$acts_made" != "$by_then" ]; then
+      if [ "$code" != "$wanted" ] || [ "$acts_made" != "$acts_wanted" ]; then
         broken="$broken $user at call $at: exit $code, $(tr '\n' ';' < "$scratch/front-calls") /"
       fi
     done
   done
   if [ -z "$broken" ]; then
-    pass "dw front on $way takes the focus no more once the user types (exit 75) or presses stop (exit 130), whenever that is"
+    pass "dw front on $way ends, and takes the focus no more, once the user types (exit 75) or presses stop (exit 130), whenever that is"
   else
-    fail "dw front on $way took the focus from the user:$broken"
+    fail "dw front on $way took the focus from the user, or went on:$broken"
   fi
 }
 
@@ -494,6 +504,41 @@ if [ "$code" = 75 ] && [ "${acts_made}act focus-window --window-id w-42;" = "$ev
 else
   fail "dw front, the user typing in its last pause (exit $code): $(tr '\n' ';' < "$scratch/front-calls") / $out"
 fi
+
+# Arrange: an app that never comes to the front, and the user types briefly in the first pause dw front makes for it
+# Value (review of /gstack-ship): protects=dw front stops waiting for an app as soon as the user types; fails_when=it
+# looks on (ten times) and gives way at the end only, or lets the gate wait and looks on; why_new=every app above is
+# in front after its first pause; seam=none; no_claim=how long it waits for an app when nobody types
+DW_CHECK_FRONT_ACTS=99 in_dw front_with_stand_ins cmd_front TextEdit
+first_pause=$(grep -n '^pause$' "$scratch/front-calls" | head -n 1 | cut -d: -f1)
+# Act
+DW_CHECK_FRONT_ACTS=99 DW_CHECK_FRONT_AT=$first_pause DW_CHECK_FRONT_USER=types-briefly in_dw front_with_stand_ins cmd_front TextEdit
+# Assert: that pause is its last one
+if [ "$code" = 75 ] && [ "$(grep -c '^pause$' "$scratch/front-calls")" = 1 ]; then
+  pass "dw front stops waiting for an app when the user begins to type"
+else
+  fail "dw front, the user typing while it waits for an app (exit $code): $(tr '\n' ';' < "$scratch/front-calls") / $out"
+fi
+
+# Arrange: an app, then a window, that never comes, and the user begins to type, or presses stop, in the last look
+# Value (review of /gstack-ship): protects=a target that did not come while the user typed is not reported as a
+# failure of dw front, and a stop ends it as a stop; fails_when=it gives way before success only, so the user's
+# moment ends as exit 1; why_new=every target of check_front comes to the front; seam=none; no_claim=what is in front
+# on a real Mac while the user types
+for target in TextEdit w-42; do
+  DW_CHECK_FRONT_ACTS=99 in_dw front_with_stand_ins cmd_front "$target"
+  last_call=$(grep -c '' "$scratch/front-calls")
+  for moment in "types 75" "stops 130"; do
+    # Act
+    DW_CHECK_FRONT_ACTS=99 DW_CHECK_FRONT_AT=$last_call DW_CHECK_FRONT_USER="${moment% *}" in_dw front_with_stand_ins cmd_front "$target"
+    # Assert
+    if [ "$code" = "${moment#* }" ]; then
+      pass "dw front on $target, which never comes, ends with ${moment#* } when the user ${moment% *} during its last look"
+    else
+      fail "dw front on $target, the user ${moment% *} during its last look (exit $code): $out"
+    fi
+  done
+done
 
 # Arrange: the user begins to type during dw front's first call
 # Value (review of /gstack-ship): protects=the agent is told why dw front ended, and what to do before it goes on;
