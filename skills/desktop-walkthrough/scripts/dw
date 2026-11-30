@@ -127,9 +127,10 @@ gate() {
 
 # Ask the gate again in the middle of a command that keeps acting after its first gate.
 # Why: gate() runs once, when a command starts. A user who begins to type in the HUD after that would
-# lose the focus to the command's later steps: dw front retries focus-window for about 3 s. Called by
-# cmd_front before each step that takes the focus again. Waits and exits like gate() (75: still typing,
-# 130: stopped). The action stamp is renewed, because a wait can outlast it.
+# lose the focus to the command's later steps: dw front goes on for about 10 s when the window does not
+# come to the front. Called right before each step that takes the focus again (cmd_front, dock_click).
+# Waits and exits like gate() (75: still typing, 130: stopped). The action stamp is renewed, because a
+# wait can outlast it.
 regate() { gate; mark_action; }
 
 # The agent CLI can restart under the same session (model or effort change, update) with a new pid.
@@ -1112,11 +1113,15 @@ cmd_windows() {
     "\(.id)\t\(.app_name)\t\(if .is_focused then "FOCUSED" else "-" end)\t\(if .visible then "visible" else "other-desktop/hidden" end)\t\(.title[0:70])"'
 }
 
-# Click an app's Dock icon: the way a person switches to an app whose window sits on another desktop
+# Click an app's Dock icon: the way a person switches to an app whose window sits on another desktop.
+# Fails when the Dock shows no such icon, or when the click fails. Called by cmd_front.
 dock_click() {
   local ref
   ref=$(ad snapshot --surface dock -i --compact 2>/dev/null | jq -r --arg a "$1" '[.. | objects | select(.name? == $a) | .ref_id][0] // empty')
-  [ -n "$ref" ] && ad click "$ref" >/dev/null 2>&1
+  [ -n "$ref" ] || return 1
+  # Finding the icon takes time of its own: ask again right before the click, which takes the focus
+  regate
+  ad click "$ref" >/dev/null 2>&1
 }
 
 cmd_front() {
@@ -1127,20 +1132,18 @@ cmd_front() {
     if ! is_focused "$target"; then
       # A window on another desktop is not reachable by id: switch desktops through the Dock first
       [ -n "$app" ] || app=$(ad list-windows 2>/dev/null | jq -r --arg t "$target" '.data[]? | select(.id == $t) | .app_name')
-      # Each step below takes the focus again, so it asks first: the user may have begun to type meanwhile
-      regate
       [ -n "$app" ] && dock_click "$app"
       for i in 1 2 3 4 5 6 7 8; do
         sleep 0.4
+        # Each try takes the focus again, so it asks first: the user may have begun to type meanwhile
         regate
         ad focus-window --window-id "$target" >/dev/null 2>&1
         is_focused "$target" && break
       done
     fi
   elif ! is_focused "$target"; then
-    # The focus check above takes time of its own: ask again before the Dock click or the launch
-    regate
-    dock_click "$target" || ad launch "$target" --activate >/dev/null 2>&1
+    # An app without a Dock icon is launched: that takes the focus as well, so it asks first too
+    dock_click "$target" || { regate; ad launch "$target" --activate >/dev/null 2>&1; }
     for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; is_focused "$target" && break; done
   fi
   is_focused "$target" || die "could not bring $target to the front (focused: $(focused_brief))"
