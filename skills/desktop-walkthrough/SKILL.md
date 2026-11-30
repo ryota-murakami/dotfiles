@@ -73,6 +73,14 @@ Only when the user chose pages at the start (Start, step 2). Choose by where the
 
 - One page per idea, written for the user's level: what this piece is for, why it is built this way, what would break without it. Put the page up before the action it explains, and `$DW say` which page to read.
 - A diagram for anything with a sequence, a relation or a before/after. `dw explain` reports each diagram that failed to render: fix the source and run it again with `--replace`.
+- **Tie every diagram to the real thing.** Whoever draws a diagram knows which part of the screen and which line of code each box stands for; the reader does not, and a diagram tied to nothing real leaves an impression instead of understanding. Under each diagram show, as far as it exists:
+  - the **real screen**: a screenshot with the same parts outlined and labelled (for a sequence, the recorded run: its log or requests, the lines numbered like the arrows);
+  - the **real code**: a table with a link to the lines (a GitHub permalink at a commit) for every box and every arrow;
+  - the **same numbers and colours** in the diagram, on the screenshot and in the table. A part that is on the screenshot but not in the diagram is plain grey, without a number.
+
+  Write them so that pointing at a text lights what it names in the diagram and dims the rest: a mark (①, Ⓐ) that starts a node's or participant's label, `[n]` as code for an arrow of `autonumber`, the numbers of a table column headed 図の矢印 or 図の番号, and a recorded log as a ` ```record ` block instead of a picture (`# title {red}`, `## small line`, then one line each: `[2] onSubmit：⑤ … {green}`) are tied by themselves. Any other text is tied by hand, `<span data-part="⑤" data-step="2">…</span>` or `{blue step=4}` at the end of a log line, and `data-nolink` on an element keeps out what only looks like a mark.
+
+  Prepare them before the page is shown; when it takes time, hand the screenshots and the check of each link to subagents while the user reads. Pictures: keep the file in the record's `images/`, copy it to `<state>/explain/images/`, and write `<img src="../images/<file>" alt="…" width="860">` (the HUD reads pictures only under `<state>/explain/`, and the same path works in the Handout). A replaced picture gets a new file name, and what the page shows is checked on the HUD itself.
 - `$DW step "<section>"` before the first page of a section: a page is filed under the section that is current when it is written.
 - A mistake found later is corrected in place: `$DW explain <file.md> --page N`.
 - A sentence that only makes sense on the HUD (「右の画面で」) goes in a `<!-- hud-only -->` block, so the record's Handout reads well without it (see Handout).

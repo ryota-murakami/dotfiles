@@ -7,6 +7,8 @@ import type { Plugin } from 'vite'
 import { viteSingleFile } from 'vite-plugin-singlefile'
 import { defineConfig } from 'vitest/config'
 
+import { hoverLinks } from './hoverLinks.ts'
+
 /** The controller built by vite.controller.config.ts, which runs first (`pnpm build`). */
 const CONTROLLER = fileURLToPath(new URL('dist/controller.js', import.meta.url))
 
@@ -57,7 +59,8 @@ function copyPurify(): Plugin {
 export default defineConfig(({ command }) => {
   const controllerSource = controllerSourceFor(command)
   return {
-    plugins: [viteSingleFile(), copyPurify()],
+    // The specs run the controller from its sources, page.html's script among them
+    plugins: [viteSingleFile(), copyPurify(), hoverLinks()],
     define: {
       HANDOUT_CONTROLLER_SOURCE: JSON.stringify(controllerSource),
       HANDOUT_CONTROLLER_SHA256: JSON.stringify(

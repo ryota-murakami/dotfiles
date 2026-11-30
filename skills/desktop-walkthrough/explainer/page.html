@@ -77,6 +77,23 @@
   .diagram svg { max-width: 100%; height: auto; }
   .diagram.wide { cursor: zoom-out; text-align: left; }
   .diagram-error { color: #ff9b9b; text-align: left; white-space: pre-wrap; cursor: default; }
+  /* A recorded log (```record): the recorder's dark box, a line of text for each line it wrote */
+  .record {
+    background: #0e121a; border-color: #3b4656; border-radius: 10px; padding: 12px 18px; color: #e6edf3;
+    font: .9em/1.7 Menlo, "Hiragino Sans", ui-monospace, monospace; white-space: pre-wrap;
+  }
+  .record > span { display: block; }
+  .record-title { font-weight: 700; }
+  .record-sub { font-size: .86em; color: #9aa4b2; margin-bottom: 4px; }
+  /* A line too long for the box goes on under its text: the numbers stay a column of their own. As wide
+     as its text, which is what the hover links below light and what the pointer has to be on */
+  .record-line { padding-left: 4ch; text-indent: -4ch; width: fit-content; }
+  .record-red { color: #ff9d9d; }
+  .record-green { color: #8ff0a4; }
+  .record-yellow { color: #ffd479; }
+  .record-blue { color: #9fd0ff; }
+  .record-purple { color: #c8b6ff; }
+  .record-grey { color: #9aa4b2; }
   /* `dw handout` takes this CSS for the Handout (without the reading marks below), so a diagram shows
      there with the text settings mermaid measured its labels with when it was drawn: rules scoped to
      .diagram that change text would make labels spill out of their boxes (HANDOUT_OVERFLOW) */
@@ -115,16 +132,17 @@
   /* What lies past the block being read waits, a little dimmer */
   body.rd-on .rd-ahead { opacity: .5; }
   body.rd-on.rd-nodim .rd-ahead { opacity: 1; }
+  body.rd-on .rd-block.dw-around { opacity: 1; }
   #rd-frame {
     position: absolute; left: 8px; right: 8px; border-radius: 10px; border: 2px solid var(--accent); pointer-events: none;
     box-shadow: 0 0 0 3px rgba(92, 204, 158, .16), 0 0 18px rgba(92, 204, 158, .3);
-    transition: top .2s cubic-bezier(.25, 1, .4, 1), height .2s cubic-bezier(.25, 1, .4, 1), opacity .25s;
+    transition: top .2s cubic-bezier(.25, 1, .4, 1), height .2s cubic-bezier(.25, 1, .4, 1), opacity .25s, filter .18s;
   }
   #rd-go {
     position: absolute; right: 20px; height: 28px; box-sizing: border-box; border-radius: 14px; border: 0; padding: 0 12px;
     background: var(--accent); color: #0e1a14; font: 600 12.5px/1 -apple-system, "Hiragino Sans", sans-serif;
     cursor: pointer; white-space: nowrap; box-shadow: 0 4px 12px rgba(0, 0, 0, .45);
-    transition: top .2s cubic-bezier(.25, 1, .4, 1), opacity .2s; -webkit-appearance: none;
+    transition: top .2s cubic-bezier(.25, 1, .4, 1), opacity .2s, filter .18s; -webkit-appearance: none;
   }
   #rd-go:active { transform: scale(.95); }
   #rd-rail {
@@ -139,6 +157,37 @@
     .rd-block, #rd-frame, #rd-go, #rd-rail i, .rd-mark path, body.rd-on .rd-block::after { transition: none; }
   }
   /* handout: reading marks end */
+  /* Hover links (the script below): all but the text under the pointer and what it names steps back.
+     Opacity alone changes, so nothing moves */
+  .dw-ease, [data-dw-keys], tr[data-dw-keys] > td, #section, #rd-rail, .dw-pin {
+    transition: opacity .18s ease-out, background-color .18s ease-out, box-shadow .18s ease-out;
+  }
+  /* Over the dimming of the blocks ahead of the reader */
+  .dw-dim { opacity: .14 !important; }
+  .dw-around::marker { color: rgba(255, 255, 255, .14); }
+  /* A mark alone is a small thing to point at: its box is wider than its text and takes no more room */
+  span[data-dw-keys]:not(.record-line) { padding: .1em .22em; margin: 0 -.22em; }
+  .dw-on:not(tr) { background-color: rgba(255, 255, 255, .09); border-radius: 3px; }
+  .dw-on:not(tr, span), .record-line.dw-on { box-shadow: 0 0 0 3px rgba(255, 255, 255, .09); }
+  tr.dw-on > td { background-color: rgba(255, 255, 255, .07); }
+  .dw-hovering #section, .dw-hovering #rd-rail { opacity: .3; }
+  /* The frame and its button by a filter: their opacity belongs to the reading marks */
+  .dw-hovering #rd-frame, .dw-hovering #rd-go { filter: opacity(.25); }
+  /* The copy of a diagram, while a part that the text under the pointer names is out of sight */
+  .dw-pin {
+    position: fixed; z-index: 4; padding: 10px; overflow: hidden; pointer-events: none; animation: dw-pin-in .18s ease-out;
+    background: #17191d; border: 1px solid rgba(255, 255, 255, .28); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .6);
+  }
+  .dw-pin.dw-out { opacity: 0; }
+  .dw-pin svg { display: block; max-width: none !important; }
+  @keyframes dw-pin-in { from { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    .dw-ease, [data-dw-keys], tr[data-dw-keys] > td, #section, #rd-rail, .dw-pin { transition: none; animation: none; }
+  }
+  @media print {
+    .dw-dim { opacity: 1 !important; }
+    .dw-pin { display: none; }
+  }
   /* System setting "Increase contrast": full-strength text, visible lines, links told apart by more than colour */
   @media (prefers-contrast: more) {
     :root { --line: rgba(255, 255, 255, .5); }
@@ -151,6 +200,7 @@
     .rd-mark::before { border-color: rgba(255, 255, 255, .8); }
     body.rd-on .rd-ahead { opacity: .75; }
     #rd-rail i { background: rgba(255, 255, 255, .6); }
+    .dw-dim { opacity: .3 !important; }
   }
 </style>
 </head>
@@ -164,6 +214,520 @@
 <script src="../vendor/highlight.js"></script>
 <script src="../vendor/highlight-http.js"></script>
 <script src="../vendor/mermaid.js"></script>
+<!-- handout: hover links begin -->
+<script>
+// ---- recorded logs and hover links ----
+// Why they exist: a reader cannot tell which real thing a box or an arrow of a diagram stands for. The
+// texts around a diagram name its parts by the marks drawn on them (① and Ⓐ on boxes, the numbers of
+// arrows): while the pointer rests on such a text, all but that text and the part it names is dimmed,
+// and the other way round. A log as a ```record block is text, so its lines take part (a picture of
+// one cannot).
+// page.html runs this script for the HUD. The Handout's controller is built from it too, taken from
+// between the two markers (packages/handout/hoverLinks.ts): it uses nothing of the page around it, and
+// what it needs to know of the Handout is that a page there is an `article.page`.
+
+/** The colours a line of a ```record block can take (`.record-red` and so on in the CSS). */
+const RECORD_COLOURS = ['red', 'green', 'yellow', 'blue', 'purple', 'grey'];
+
+/**
+ * A recorded log as the element that shows it.
+ *
+ * The first line may be its title (`# …`) and the next one a small line under it (`## …`); every
+ * other line is a line of the log, shown as written. A line may end with `{…}` holding only words
+ * this knows: one of {@link RECORD_COLOURS}, `part=⑤` and `step=4` for what it stands for where the
+ * line does not say so itself, `nolink` to leave it out of the hover links. Any other `{…}` is text.
+ *
+ * @param source - What the block holds.
+ * @returns A `<pre class="record">` with one `<span>` per line.
+ *
+ * @example
+ * recordBlock('# 修正前 {red}\n[4] → POST /orders {blue}\n    ← 200 {blue step=4}')
+ */
+function recordBlock(source) {
+  const box = document.createElement('pre');
+  box.className = 'record';
+  for (const written of source.replace(/\n+$/, '').split('\n')) {
+    const tag = /\s*\{([^{}]+)\}\s*$/.exec(written);
+    const words = tag ? tag[1].trim().split(/\s+/) : [];
+    const known = words.length > 0 && words.every(word => RECORD_COLOURS.includes(word) || word === 'nolink' || /^(part|step)=\S+$/.test(word));
+    const line = document.createElement('span');
+    let text = known ? written.slice(0, tag.index) : written;
+    const heading = /^(##?) +(.*)$/.exec(text);
+    // Headings come first: below a line of the log, a "# …" is what the log says
+    const head = heading && !box.querySelector(heading[1] === '#' ? '*' : '.record-line');
+    line.className = !head ? 'record-line' : heading[1] === '#' ? 'record-title' : 'record-sub';
+    if (head) text = heading[2];
+    for (const word of known ? words : []) {
+      const [name, value] = word.split('=');
+      if (name === 'nolink') line.setAttribute('data-nolink', '');
+      else if (value) line.setAttribute(`data-${name}`, value);
+      else line.classList.add(`record-${name}`);
+    }
+    // An empty line still takes its height
+    line.textContent = text || '\u00a0';
+    box.appendChild(line);
+  }
+  return box;
+}
+
+/** The marks that name a part: ① to ⑳ and ㉑ to ㊿, ❶ to ➓, Ⓐ to Ⓩ, ⓐ to ⓩ. */
+const PART_MARK = '[\\u2460-\\u2473\\u24b6-\\u24e9\\u2776-\\u2793\\u3251-\\u325f\\u32b1-\\u32bf]';
+
+/** Header of a table column that holds the numbers of a diagram, as a page words it. */
+const NUMBER_COLUMN = /^(図の(矢印|番号)|diagram (arrow|number|step)s?)$/i;
+
+/** What stands before a mark or a `[n]` of another place: a section (「5 ②」), another chapter or page (「4 章の [5]」). */
+const ELSEWHERE = /([\d０-９]|章の?|節の?|ページ目?の?)\s*$/;
+
+/** A text without its remarks in brackets. */
+const withoutRemarks = text => text.replace(/[（(][^（）()]*[）)]/g, '').trim();
+
+/**
+ * The numbers a cell of such a column names: `2`, `1 → 2` (both), `1〜3` (1, 2 and 3), each with a
+ * remark in brackets after it or not; none for a cell that says anything else (`—`).
+ *
+ * @example
+ * cellNumbers('3（届かない）') // ['3']
+ * cellNumbers('2 件')          // []
+ */
+function cellNumbers(text) {
+  const bare = withoutRemarks(text);
+  if (!/^\d{1,2}(\s*(→|->|〜|～|–|-|、|,|・|\/)\s*\d{1,2})*$/.test(bare)) return [];
+  const numbers = bare.match(/\d+/g).map(Number);
+  const [from, to] = numbers;
+  if (numbers.length === 2 && /[〜～–]|\d\s*-\s*\d/.test(bare) && from < to) {
+    return Array.from({ length: to - from + 1 }, (_, i) => String(from + i));
+  }
+  return numbers.map(String);
+}
+
+/**
+ * What a drawn diagram can be pointed at by: its parts by their marks, its numbers with what carries
+ * them. Read from the labels mermaid drew, so a diagram's source needs no ids. The same mark or number
+ * twice in a diagram means both places (a DOM tree and a React tree of the same forms).
+ *
+ * @param holder - The `.diagram` around the drawn svg.
+ * @returns `parts` (mark → elements) and `numbers` (number → elements, and whether they are an arrow).
+ */
+function diagramTargets(holder) {
+  const parts = new Map();
+  const numbers = new Map();
+  const svg = holder.querySelector('svg');
+  const markAtStart = new RegExp(`^\\s*(${PART_MARK})`);
+  const addPart = (mark, elements) => parts.set(mark, [...(parts.get(mark) || []), ...elements]);
+  const addNumber = (number, elements, arrow) => {
+    const known = numbers.get(number) || { elements: [], arrow: false };
+    numbers.set(number, { elements: [...known.elements, ...elements], arrow: known.arrow || arrow });
+  };
+  if (!svg) return { holder, parts, numbers };
+  // Flowcharts and what mermaid draws like them: a box or a group with its label, an arrow with its own
+  for (const shape of svg.querySelectorAll('g.node, g.cluster, g.edgeLabels > g.edgeLabel')) {
+    const elements = [shape];
+    const arrow = shape.classList.contains('edgeLabel');
+    if (arrow) {
+      const id = shape.querySelector('[data-id]')?.getAttribute('data-id');
+      const line = [...svg.querySelectorAll('path[data-edge]')].find(path => path.getAttribute('data-id') === id);
+      if (line) elements.push(line);
+    }
+    const label = shape.textContent;
+    const mark = markAtStart.exec(label);
+    const number = /^\s*(\d{1,2})(?=[\s.．:：、)）]|$)/.exec(label);
+    if (mark) addPart(mark[1], elements);
+    if (number) addNumber(number[1], elements, arrow);
+  }
+  // Sequence diagrams. A participant is its box at both ends, its lifeline, and the coloured `box`
+  // around it when it is alone in there (one around several stands for none of them)
+  const lifelines = [...svg.querySelectorAll('line.actor-line')];
+  for (const label of svg.querySelectorAll('text.actor')) {
+    const mark = markAtStart.exec(label.textContent);
+    if (!mark) continue;
+    const head = label.parentElement.localName === 'g' ? label.parentElement : label;
+    addPart(mark[1], [head]);
+    // The box at the foot has no id: the lifeline and the frame come with the one at the head
+    const id = head.getAttribute('data-id');
+    const lifeline = id && lifelines.find(line => line.getAttribute('data-id') === id);
+    if (!lifeline) continue;
+    addPart(mark[1], [lifeline]);
+    // A `rect rgb(…)` block is drawn with the same class, but right under the svg
+    for (const frame of svg.querySelectorAll(':scope > g > rect.rect')) {
+      const [left, width] = ['x', 'width'].map(name => Number(frame.getAttribute(name)));
+      const inside = lifelines.filter(line => Number(line.getAttribute('x1')) >= left && Number(line.getAttribute('x1')) <= left + width);
+      if (inside.length === 1 && inside[0] === lifeline) addPart(mark[1], [frame]);
+    }
+  }
+  // An arrow is drawn as the lines of its label, its line, the badge and the number in it, in this order
+  for (const number of svg.querySelectorAll('text.sequenceNumber')) {
+    const elements = [number];
+    let before = number.previousElementSibling;
+    for (let arrow = false; before && !arrow && before.matches('line, path'); before = before.previousElementSibling) {
+      elements.push(before);
+      arrow = before.getAttribute('data-et') === 'message';
+    }
+    for (; before && before.matches('text.messageText'); before = before.previousElementSibling) elements.push(before);
+    addNumber(number.textContent.trim(), elements, true);
+  }
+  return { holder, parts, numbers };
+}
+
+/**
+ * Tie the texts of a page to the parts of its diagrams: each gets `data-dw-keys`, the marks (`⑤`) and
+ * numbers (`2:3`, the 3 of the second diagram) they have in common. Called once the diagrams are drawn.
+ * A page whose texts name no part stays exactly as it was.
+ *
+ * Tied by themselves: a line of a ```record block (its `[n]` and the marks in it), a row of a table
+ * with a header row (the numbers of its 図の矢印 or 図の番号 column, the marks and the `[n]` in it), and
+ * elsewhere a mark outside headings, and a `[n]` written as code. `[n]` means an arrow. A mark means that
+ * part in every diagram of the page, a number the nearest diagram above that has it; any other number
+ * means nothing. By hand: `data-part="⑤"` and `data-step="2"` on an element tie all of it, `data-nolink`
+ * nothing in it.
+ *
+ * @param content - The page's content, with its diagrams drawn.
+ */
+function tieTexts(content) {
+  const diagrams = [...content.querySelectorAll('.diagram')].filter(holder => !holder.closest('[data-nolink]')).map(diagramTargets);
+  const used = new Set();
+  const isFree = element => !element.closest('[data-nolink], [data-dw-keys], svg');
+
+  /** The parts a run of text names, each with its place in it. */
+  const partsIn = text => [...text.matchAll(new RegExp(PART_MARK, 'g'))]
+    .map(({ 0: mark, index }) => ({ mark, index }))
+    .filter(({ mark, index }) => diagrams.some(({ parts }) => parts.has(mark)) && !ELSEWHERE.test(text.slice(0, index)));
+  /** A number as `element` means it: the nearest diagram above that has it; with `below`, else the first one there. */
+  function numberKeys(number, element, { arrow = false, below = false } = {}) {
+    const having = diagrams.filter(({ numbers }) => numbers.has(number) && (!arrow || numbers.get(number).arrow));
+    const above = having.filter(({ holder }) => holder.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const diagram = above[above.length - 1] || (below ? having[0] : undefined);
+    return diagram ? [`${diagrams.indexOf(diagram) + 1}:${number}`] : [];
+  }
+  /** What an element says itself that it stands for. */
+  function writtenKeys(element) {
+    const step = element.getAttribute('data-step') || '';
+    const numbers = cellNumbers(step).length ? cellNumbers(step) : step.match(/\d+/g) || [];
+    return [...partsIn(element.getAttribute('data-part') || '').map(({ mark }) => mark), ...numbers.flatMap(number => numberKeys(number, element, { below: true }))];
+  }
+  /** The arrow a `[n]` names that is all an inline code holds. */
+  function bracketKeys(code) {
+    const number = /^\[(\d{1,2})\]$/.exec(code.textContent.trim());
+    const before = code.previousSibling ? code.previousSibling.textContent : '';
+    return number && !code.closest('pre') && !ELSEWHERE.test(before) ? numberKeys(number[1], code, { arrow: true }) : [];
+  }
+  /** The text nodes under an element that may be tied. */
+  function textsIn(element) {
+    const texts = [];
+    for (const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT); walker.nextNode(); ) texts.push(walker.currentNode);
+    return texts.filter(text => isFree(text.parentElement));
+  }
+  function tie(element, keys) {
+    if (!keys.length) return false;
+    for (const key of keys) used.add(key);
+    element.setAttribute('data-dw-keys', [...new Set(keys)].join(' '));
+    return true;
+  }
+  /** Tie what is written by hand, except what `besides` holds: a row or a line is one text, with what is written in it. */
+  function tieWritten(besides) {
+    for (const element of content.querySelectorAll('[data-part], [data-step]')) {
+      if (isFree(element) && !element.closest(besides)) tie(element, writtenKeys(element));
+    }
+  }
+
+  tieWritten('.record-line, table');
+  for (const line of content.querySelectorAll('.record-line')) {
+    const number = /^\[(\d{1,2})\]/.exec(line.textContent);
+    if (isFree(line)) tie(line, [...(number ? numberKeys(number[1], line, { arrow: true }) : []), ...partsIn(line.textContent).map(({ mark }) => mark), ...writtenKeys(line)]);
+  }
+  for (const table of content.querySelectorAll('table')) {
+    // A table without a header row lays things out side by side
+    if (!table.tHead || !table.tHead.rows.length) continue;
+    const numbered = [...table.tHead.rows[0].cells].map(cell => NUMBER_COLUMN.test(withoutRemarks(cell.textContent)));
+    for (const row of [...table.tBodies].flatMap(body => [...body.rows])) {
+      if (!isFree(row) || row.querySelector('table, pre, .diagram')) continue;
+      const keys = [...row.cells].flatMap((cell, i) => (numbered[i] ? cellNumbers(cell.textContent) : [])).flatMap(number => numberKeys(number, row));
+      for (const inside of row.querySelectorAll('code, [data-part], [data-step]')) {
+        if (isFree(inside)) keys.push(...(inside.localName === 'code' ? bracketKeys(inside) : []), ...writtenKeys(inside));
+      }
+      tie(row, [...keys, ...textsIn(row).flatMap(text => partsIn(text.data).map(({ mark }) => mark))]);
+    }
+  }
+  tieWritten('.record-line');
+  for (const code of content.querySelectorAll('code')) if (isFree(code)) tie(code, bracketKeys(code));
+  for (const text of textsIn(content)) {
+    const around = text.parentElement;
+    const named = partsIn(text.data);
+    // A heading that begins with a mark is numbered by it (「## ① …」)
+    if (!named.length || !isFree(around) || around.closest('pre, button, script, style, h1, h2, h3, h4, h5, h6')) continue;
+    // A phrase set apart that begins with the one mark in it (「**② の form**」) is one text
+    const phrase = around.closest('strong, em, a, code');
+    const [{ mark: first }] = named;
+    if (phrase && phrase.textContent.trim().startsWith(first) && textsIn(phrase).every(({ data }) => partsIn(data).every(({ mark }) => mark === first))) {
+      tie(phrase, [first]);
+      continue;
+    }
+    // Anywhere else the mark alone
+    for (const { mark, index } of named.reverse()) {
+      text.splitText(index + mark.length);
+      const one = document.createElement('span');
+      text.splitText(index).replaceWith(one);
+      one.textContent = mark;
+      tie(one, [mark]);
+    }
+  }
+  // The loose text around a tied one goes into elements of its own, up to the block they are in: only an
+  // element can be dimmed while the one beside it is not. Now and not on hover, so that a selection the
+  // reader makes never loses its place
+  for (const tied of content.querySelectorAll('[data-dw-keys]')) {
+    for (let block = tied.parentElement; block !== content && !block.matches('tr, tbody, .record'); block = block.parentElement) {
+      for (const node of [...block.childNodes]) {
+        if (node.nodeType !== Node.TEXT_NODE || !node.data.trim()) continue;
+        const loose = document.createElement('span');
+        node.replaceWith(loose);
+        loose.appendChild(node);
+      }
+    }
+  }
+  // The parts, as far as a text names them
+  diagrams.forEach(({ parts, numbers }, i) => {
+    const targets = [...parts, ...[...numbers].map(([number, { elements }]) => [`${i + 1}:${number}`, elements])];
+    for (const [key, elements] of targets) {
+      for (const element of used.has(key) ? elements : []) {
+        const keys = element.getAttribute('data-dw-keys');
+        element.setAttribute('data-dw-keys', keys ? `${keys} ${key}` : key);
+      }
+    }
+  });
+}
+
+/** How long the pointer rests on a text before the rest is dimmed: a pointer that only crosses the page dims nothing. */
+const HOVER_REST_MS = 110;
+/** The same for a part of a diagram: a drawing is crossed more often than it is pointed at. */
+const HOVER_PART_REST_MS = 300;
+/** The same while something is lit already: from one line of a log to the next. */
+const HOVER_NEXT_MS = 40;
+/** The same right after the page scrolled: the texts that pass under a pointer are not being read. */
+const HOVER_SCROLLED_MS = 350;
+/** How long after the pointer left until everything comes back: the gap between two lines does not flash. */
+const HOVER_LEAVE_MS = 140;
+/** The smallest scale of a pinned copy: a larger diagram shows the stretch around what is lit. */
+const PIN_MIN_SCALE = 0.6;
+/** How much of the page's height a pinned copy takes at most; with less room than the least, none is pinned. */
+const PIN_MAX_SHARE = 0.38;
+const PIN_MIN_HEIGHT = 80;
+/** A pinned copy's distance from the edge of the page, and what its border and padding add to each side. */
+const PIN_MARGIN = 8;
+const PIN_FRAME = 11;
+/** SVG and HTML elements that draw nothing themselves: dimming one would dim what uses it (an arrowhead). */
+const UNDRAWN = new Set(['defs', 'style', 'marker', 'symbol', 'filter', 'linearGradient', 'radialGradient', 'title', 'desc', 'script', 'template']);
+
+/**
+ * Light what belongs together while the pointer is on one of the two: a text {@link tieTexts} tied, and
+ * the part of a diagram it names.
+ *
+ * On a text: that text and the parts it names. On a part: that part and every text that names it. The
+ * rest of the page is dimmed by its opacity alone, so nothing moves, a selection stays and links work.
+ * While a part a text names is out of sight, a copy of its diagram, lit the same, is pinned to the far
+ * edge of the page. A page without tied texts never changes.
+ *
+ * @param native - Follow the browser's own pointer events. False in the HUD, which says itself where the
+ *   pointer is ({@link PagePointer} in hud/Explainer.swift): in a window that is never key WebKit tells
+ *   a page of the pointer's clicks and not of its moves, so a light they switched on would stay on.
+ * @returns `at(x, y)`: where the pointer is in the window, no place when it left; `clear()`: everything
+ *   back at once.
+ */
+function startHoverLinks({ native = true } = {}) {
+  /** What is lit (a text or a part), and what the pointer is on: lit once it has rested there. */
+  let lit = null;
+  let wanted = null;
+  let timer = 0;
+  /** Where `at` was last told the pointer is. */
+  let place = null;
+  let scrolledAt = -Infinity;
+  /** The parts of diagrams that are lit. */
+  let parts = [];
+  let pin = null;
+  /** What carries each class, as the last light left it. */
+  const carrying = { 'dw-dim': new Set(), 'dw-on': new Set(), 'dw-around': new Set() };
+
+  const keysOf = element => element.getAttribute('data-dw-keys').split(' ');
+  const inDiagram = element => element.closest('svg') !== null;
+
+  function carry(className, next) {
+    for (const element of carrying[className]) if (!next.has(element)) element.classList.remove(className);
+    for (const element of next) element.classList.add(className);
+    carrying[className] = next;
+  }
+
+  /** Light `element` with what belongs to it and dim the rest of its page; null brings everything back. */
+  function light(element) {
+    lit = element;
+    const page = lit && lit.closest('article.page, #content');
+    const shown = new Set();
+    const around = new Set();
+    const dimmed = new Set();
+    if (page) {
+      const keys = new Set(keysOf(lit));
+      for (const other of page.querySelectorAll('[data-dw-keys]')) {
+        // From a text to the parts alone: the other texts that name a part are not what is being read
+        if (other === lit || ((inDiagram(lit) || inDiagram(other)) && keysOf(other).some(key => keys.has(key)))) shown.add(other);
+      }
+      for (const one of shown) {
+        const above = [];
+        let up = one.parentElement;
+        for (; up !== page && !shown.has(up); up = up.parentElement) above.push(up);
+        // One inside something lit is lit with all that is around it there
+        if (up === page) for (const ancestor of [...above, page]) around.add(ancestor);
+      }
+      for (const ancestor of around) {
+        for (const child of ancestor.children) {
+          if (around.has(child) || shown.has(child) || UNDRAWN.has(child.localName)) continue;
+          dimmed.add(child);
+          // It stays on the element, which returns as smoothly as it went
+          child.classList.add('dw-ease');
+        }
+      }
+    }
+    parts = [...shown].filter(inDiagram);
+    carry('dw-dim', dimmed);
+    carry('dw-on', new Set([...shown].filter(one => !inDiagram(one))));
+    // For the CSS: a block the reading marks dim is not dimmed while it holds what is lit
+    carry('dw-around', around);
+    document.documentElement.classList.toggle('dw-hovering', Boolean(lit));
+    showPin();
+  }
+
+  /** The part of the window an element can show in: inside something that scrolls, less than all of it. */
+  function windowOf(element) {
+    const box = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    for (let up = element.parentElement; up && up !== document.body; up = up.parentElement) {
+      if (getComputedStyle(up).overflowY === 'visible') continue;
+      const own = up.getBoundingClientRect();
+      box.left = Math.max(box.left, own.left);
+      box.top = Math.max(box.top, own.top);
+      box.right = Math.min(box.right, own.right);
+      box.bottom = Math.min(box.bottom, own.bottom);
+    }
+    return box;
+  }
+
+  /** Whether enough of an element shows to be seen: most of it, or a good stretch of a large one. */
+  function inSight(element) {
+    const own = element.getBoundingClientRect();
+    const box = windowOf(element);
+    const enough = size => Math.min(size * 0.6, 36);
+    return Math.min(own.right, box.right) - Math.max(own.left, box.left) >= enough(own.width)
+      && Math.min(own.bottom, box.bottom) - Math.max(own.top, box.top) >= enough(own.height);
+  }
+
+  /** The diagram to pin a copy of: none while something of each part the lit text names is in sight. */
+  function diagramOutOfSight() {
+    if (!lit || inDiagram(lit)) return undefined;
+    const named = keysOf(lit).map(key => parts.filter(part => keysOf(part).includes(key)));
+    if (named.every(some => some.some(inSight))) return undefined;
+    const holders = [...new Set(parts.map(part => part.closest('.diagram')))];
+    const count = holder => named.filter(some => some.some(part => holder.contains(part))).length;
+    // The one with the most of them; of several the nearest above the text, else the first below it
+    const best = holders.filter(holder => count(holder) === Math.max(...holders.map(count)));
+    const above = best.filter(holder => holder.compareDocumentPosition(lit) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return above[above.length - 1] || best[0];
+  }
+
+  /** Pin, place or take away the copy for what is lit now. Also called as the page scrolls. */
+  function showPin() {
+    const holder = diagramOutOfSight();
+    const box = holder && windowOf(lit.closest('article.page, #content'));
+    const own = holder && lit.getBoundingClientRect();
+    // On the side of the text that has more room, as far from it as the page goes
+    const room = holder ? Math.max(own.top - box.top, box.bottom - own.bottom) - 2 * (PIN_MARGIN + PIN_FRAME) : 0;
+    if (pin && (pin.holder !== holder || room < PIN_MIN_HEIGHT)) {
+      const gone = pin.box;
+      gone.classList.add('dw-out');
+      setTimeout(() => gone.remove(), 200);
+      pin = null;
+    }
+    if (room < PIN_MIN_HEIGHT) return;
+    const drawn = holder.querySelector('svg');
+    const whole = drawn.viewBox.baseVal;
+    if (!pin) {
+      pin = { holder, box: document.createElement('div'), copy: drawn.cloneNode(true) };
+      pin.box.className = 'dw-pin';
+      pin.box.setAttribute('aria-hidden', 'true');
+      pin.box.appendChild(pin.copy);
+      document.body.appendChild(pin.box);
+    }
+    const copies = pin.copy.querySelectorAll('*');
+    drawn.querySelectorAll('*').forEach((element, i) => copies[i].setAttribute('class', element.getAttribute('class') || ''));
+
+    const width = box.right - box.left - 2 * (PIN_MARGIN + PIN_FRAME);
+    const height = Math.min(room, (box.bottom - box.top) * PIN_MAX_SHARE);
+    const scale = Math.min(1, Math.max(PIN_MIN_SCALE, Math.min(width / whole.width, height / whole.height)));
+    const shown = { width: Math.min(whole.width, width / scale), height: Math.min(whole.height, height / scale) };
+    // What has to be in the copy: the arrows that are lit, else the parts (a lifeline is as tall as the diagram)
+    const inside = parts.filter(part => holder.contains(part));
+    const arrows = inside.filter(part => keysOf(part).some(key => key.includes(':') && keysOf(lit).includes(key)));
+    const rects = (arrows.length ? arrows : inside).map(part => part.getBoundingClientRect());
+    const frame = drawn.getBoundingClientRect();
+    const unit = whole.width / frame.width;
+    /** Where the copy starts along one axis: centred on what is lit, never past the diagram's own edges. */
+    const start = (from, to, edge, first, size, all) => {
+      const middle = first + ((Math.min(...rects.map(from)) + Math.max(...rects.map(to))) / 2 - edge) * unit;
+      return Math.min(Math.max(middle - size / 2, first), first + all - size);
+    };
+    const x = start(rect => rect.left, rect => rect.right, frame.left, whole.x, shown.width, whole.width);
+    const y = start(rect => rect.top, rect => rect.bottom, frame.top, whole.y, shown.height, whole.height);
+    pin.copy.setAttribute('viewBox', `${x} ${y} ${shown.width} ${shown.height}`);
+    pin.copy.style.width = `${shown.width * scale}px`;
+    pin.copy.style.height = `${shown.height * scale}px`;
+    const onTop = own.top - box.top >= box.bottom - own.bottom;
+    const style = pin.box.style;
+    style.left = `${box.left + (box.right - box.left - shown.width * scale) / 2 - PIN_FRAME}px`;
+    style.top = onTop ? `${box.top + PIN_MARGIN}px` : 'auto';
+    style.bottom = onTop ? 'auto' : `${innerHeight - box.bottom + PIN_MARGIN}px`;
+  }
+
+  function hover(element) {
+    const next = (element && element.closest('[data-dw-keys]')) || null;
+    if (next === wanted) return;
+    wanted = next;
+    let rest = HOVER_LEAVE_MS;
+    if (next) rest = lit ? HOVER_NEXT_MS : inDiagram(next) ? HOVER_PART_REST_MS : HOVER_REST_MS;
+    if (next && performance.now() - scrolledAt < HOVER_SCROLLED_MS) rest = HOVER_SCROLLED_MS;
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (wanted !== lit) light(wanted); }, rest);
+  }
+
+  function at(x, y) {
+    place = x === undefined ? null : { x, y };
+    hover(place && document.elementFromPoint(x, y));
+  }
+
+  function clear() {
+    clearTimeout(timer);
+    wanted = null;
+    place = null;
+    if (lit) light(null);
+  }
+
+  if (native) {
+    document.addEventListener('pointerover', event => {
+      // A finger does not hover, and a pointer with a button down is selecting text
+      if (event.pointerType !== 'touch' && !event.buttons) hover(event.target);
+    });
+    document.documentElement.addEventListener('pointerleave', () => hover(null));
+  }
+  // The page moves under a pointer that stands still
+  let frame = 0;
+  const follow = () => {
+    frame = frame || requestAnimationFrame(() => {
+      frame = 0;
+      if (place) at(place.x, place.y);
+      if (lit) showPin();
+    });
+  };
+  addEventListener('scroll', () => { scrolledAt = performance.now(); follow(); }, { capture: true, passive: true });
+  addEventListener('resize', follow);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
+  return { at, clear };
+}
+</script>
+<!-- handout: hover links end -->
 <script>
 (async () => {
   const data = JSON.parse(document.getElementById('dw-data').textContent);
@@ -276,7 +840,8 @@
     wrap.appendChild(table);
   }
 
-  // ```mermaid blocks become diagrams; every other block gets highlighting and a copy button
+  // ```mermaid blocks become diagrams, ```record blocks recorded logs; every other block gets
+  // highlighting and a copy button
   const diagrams = [];
   for (const code of content.querySelectorAll('pre > code')) {
     if (code.classList.contains('language-mermaid')) {
@@ -285,6 +850,10 @@
       holder.dataset.source = code.textContent;
       code.parentElement.replaceWith(holder);
       diagrams.push(holder);
+      continue;
+    }
+    if (code.classList.contains('language-record')) {
+      code.parentElement.replaceWith(recordBlock(code.textContent));
       continue;
     }
     if (window.hljs) { try { hljs.highlightElement(code); } catch (_) { /* unknown language: leave as is */ } }
@@ -383,7 +952,7 @@
       go.textContent = read.has(focus) ? '先へ ▼' : '読んだ ▼';
       // A code block carries its copy button at its upper right: the frame's button keeps clear of it
       const below = blocks[focus + 1];
-      go.style.right = below && below.lastElementChild.matches('pre') ? '96px' : '20px';
+      go.style.right = below && below.lastElementChild.matches('pre:not(.record)') ? '96px' : '20px';
       if (scroll) {
         const view = document.scrollingElement;
         const behavior = reduced ? 'auto' : 'smooth';
@@ -502,6 +1071,9 @@
       holder.replaceChildren(shown);
     }
   }
+  tieTexts(content);
+  // The Handout's controller starts them there; in the HUD its PagePointer says where the pointer is
+  if (!handout) window.dwPointer = startHoverLinks({ native: !(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dw) }).at;
   const report = { type: 'rendered', page: data.n, diagrams: diagrams.length, errors };
   // The Handout's builder requires every library: one that did not load leaves plain text behind
   if (handout) {
