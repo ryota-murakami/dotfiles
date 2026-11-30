@@ -46,6 +46,66 @@ final class ReadingWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// Tells the page of the explainer where the pointer is, for its hover links (explainer/page.html).
+///
+/// Why it exists: WebKit follows the pointer only in the key window, which a reading panel never is
+/// ({@link ReadingPanel}). Its own tracking area is off there, and a move handed to the web view all
+/// the same does not reach the page: it hears clicks and no move (probe of 2026-11-30). An
+/// always-active tracking area, as the handles have ({@link HoverCursorView}), reports each move
+/// instead: `dwPointer(x, y)` in the page's own coordinates, `dwPointer()` once the pointer is gone. A
+/// page built before its hover links has no such function and hears nothing.
+final class PagePointer: NSResponder {
+    private weak var webView: WKWebView?
+    /// True from the first report of the pointer over the page until the page was told that it is gone.
+    private var isOver = false
+    /// The newest report, held while the page takes the one before: a fast pointer queues up none.
+    private var waiting: String?
+    private var isReporting = false
+
+    init(webView: WKWebView) {
+        self.webView = webView
+        super.init()
+        webView.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) {
+        guard let webView else { return }
+        let place = webView.convert(event.locationInWindow, from: nil)
+        isOver = true
+        report("\(place.x / webView.pageZoom), \(place.y / webView.pageZoom)")
+    }
+    override func mouseExited(with event: NSEvent) { leave() }
+
+    /// Tell the page that the pointer is gone when no event said so: another window came over the
+    /// panel, or the panel was hidden. Called by {@link Explainer.refresh} on every refresh tick.
+    func checkPresence() {
+        guard isOver, let panel = webView?.window else { return }
+        let onTop = panel.isVisible && panel.alphaValue > 0
+            && NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == panel.windowNumber
+        if !onTop { leave() }
+    }
+
+    private func leave() {
+        isOver = false
+        report("")
+    }
+
+    private func report(_ place: String) {
+        guard !isReporting else { waiting = place; return }
+        isReporting = true
+        webView?.evaluateJavaScript("window.dwPointer && dwPointer(\(place))") { [weak self] _, _ in
+            guard let self else { return }
+            self.isReporting = false
+            guard let next = self.waiting else { return }
+            self.waiting = nil
+            self.report(next)
+        }
+    }
+}
+
 /// Added to every page of a reading surface: the page says what is selected (`{type: "selection",
 /// text}` on the `dw` channel) whenever that changes. Added by the HUD and not written in the page
 /// templates, so pages rendered by an older version report it too.
@@ -301,6 +361,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private var indexStamp: Date?
     /// The page's selection, for Command-C (see {@link PageSelection}).
     private(set) lazy var selection = PageSelection(panel: panel, webView: webView)
+    /// Where the pointer is on the page, for its hover links (see {@link PagePointer}).
+    private(set) lazy var pointer = PagePointer(webView: webView)
     /// How much of the page is marked as read (see Reading.swift): the count in the header, the line under it.
     private let readChip = ReadChip()
     private let progressLine = ProgressLine()
@@ -340,6 +402,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         webView.configuration.userContentController.add(self, name: "dw")
         // Before the first page loads: its script goes into the pages loaded after this
         _ = selection
+        _ = pointer
         // The page paints its own dark background; without this the view flashes white while loading
         if webView.responds(to: Selector(("_setDrawsBackground:"))) { webView.setValue(false, forKey: "drawsBackground") }
         applyZoom()
@@ -463,6 +526,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         updateVisibility()
         if raise { bringToFront() }
         if lower { sendBehind() }
+        pointer.checkPresence()
     }
 
     /// Load `index.json` into {@link pages}.

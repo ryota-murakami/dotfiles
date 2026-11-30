@@ -6,6 +6,7 @@ import { join } from 'node:path'
 
 import { expect, test } from 'vitest'
 
+import { hoverLinksModule } from '../hoverLinks'
 import { controllerSourceFor } from '../vite.config'
 
 test('a build without the controller stops: the builder would carry an empty one into every Handout', () => {
@@ -42,4 +43,15 @@ test('a build carries the controller that was built', () => {
 
   // Assert
   expect(source).toBe('(function () { /* the controller */ })()')
+})
+
+test('a page template without its hover links stops the build: no Handout would light anything', () => {
+  // Arrange
+  const template = '<script>\nfunction startHoverLinks() {}\n</script>'
+
+  // Act
+  const build = () => hoverLinksModule(template)
+
+  // Assert
+  expect(build).toThrow('explainer/page.html holds no script between its hover links markers')
 })

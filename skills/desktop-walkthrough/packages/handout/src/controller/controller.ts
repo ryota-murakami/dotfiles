@@ -7,6 +7,8 @@
  * have seen; a link to `#5` opens page 5. Without it (a mail preview) every page still reads top to
  * bottom. Listeners only, never inline handlers: the CSP's hash does not cover those.
  */
+import { startHoverLinks } from 'virtual:hover-links'
+
 import {
   COPY_FEEDBACK_MS,
   DIAGRAM_NATURAL_SCALE,
@@ -230,6 +232,9 @@ export function startHandout(doc: Document, store: WidthStore | null): void {
   scroller.append(pagesHolder)
   panel.append(leftEdge, rightEdge, header, progress, tocPanel, scroller, announcer)
 
+  // ---- hover links: page.html's own script, as in the HUD ----
+  const links = startHoverLinks()
+
   // ---- pages ----
   let current = 1
   let zoom = 1
@@ -238,6 +243,8 @@ export function startHandout(doc: Document, store: WidthStore | null): void {
   function show(requested: number): void {
     const n = Math.min(total, Math.max(1, Math.round(requested) || 1))
     current = n
+    // What is lit goes with its page: turned by a key, no pointer leaves it
+    links.clear()
     pages.forEach((page, index) => {
       page.hidden = index + 1 !== n
     })
