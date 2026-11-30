@@ -267,6 +267,85 @@ else
 fi
 rm -f "$DW_HOME/record_dir" "$DW_HOME/step"
 
+echo "== windows and focus"
+# dw front with stand-ins for agent-desktop: each call that takes the focus (focus-window, launch, a Dock
+# click) is written to $scratch/front-calls. The target is focused once DW_CHECK_FOCUSED_AFTER focus-window
+# calls were made (never when unset). The gate counts its calls in $scratch/front-gates and answers "still
+# typing" (exit 75) from call DW_CHECK_TYPING_FROM on (never when unset). Then "$@"
+front_with_stand_ins() {
+  ad() {
+    case "$1" in
+      focus-window|launch) printf '%s\n' "$*" >> "$scratch/front-calls" ;;
+    esac
+    return 0
+  }
+  dock_click() { printf 'dock %s\n' "$1" >> "$scratch/front-calls"; }
+  is_focused() {
+    local focus_calls
+    focus_calls=$(grep -c '^focus-window' "$scratch/front-calls" 2>/dev/null)
+    [ -n "${DW_CHECK_FOCUSED_AFTER:-}" ] && [ "${focus_calls:-0}" -ge "$DW_CHECK_FOCUSED_AFTER" ]
+  }
+  focused_brief() { echo "w-1 Finder"; }
+  gate() {
+    local calls
+    calls=$(( $(cat "$scratch/front-gates" 2>/dev/null || echo 0) + 1 ))
+    printf '%s' "$calls" > "$scratch/front-gates"
+    if [ -n "${DW_CHECK_TYPING_FROM:-}" ] && [ "$calls" -ge "$DW_CHECK_TYPING_FROM" ]; then
+      echo "✍️ the user is still typing after 100s: do nothing else; run 'dw gate' again to keep waiting" >&2
+      exit 75
+    fi
+  }
+  "$@"
+}
+
+# Arrange: a window on another desktop that never comes to the front, and the user begins to type in the
+# HUD right after dw front's first gate
+rm -f "$scratch/front-calls" "$scratch/front-gates"
+# Act
+DW_CHECK_TYPING_FROM=2 in_dw front_with_stand_ins cmd_front w-42 TextEdit
+# Assert: exit 75, the one focus call made before the user typed, and no Dock click after it
+if [ "$code" = 75 ] && [ "$(cat "$scratch/front-calls" 2>/dev/null)" = "focus-window --window-id w-42" ]; then
+  pass "dw front asks the gate again before it switches desktops: a user who began to type keeps the focus (exit 75, no Dock click)"
+else
+  fail "dw front after the user began to type (exit $code): calls $(tr '\n' ';' < "$scratch/front-calls" 2>/dev/null) / $out"
+fi
+
+# Arrange: the same window, and the user begins to type while dw front retries (from the gate's fourth call)
+rm -f "$scratch/front-calls" "$scratch/front-gates"
+# Act
+DW_CHECK_TYPING_FROM=4 in_dw front_with_stand_ins cmd_front w-42 TextEdit
+# Assert: exit 75 after the first retry: the focus call, the Dock click and one retry, and no retry after it
+if [ "$code" = 75 ] && [ "$(tr '\n' ';' < "$scratch/front-calls" 2>/dev/null)" = "focus-window --window-id w-42;dock TextEdit;focus-window --window-id w-42;" ]; then
+  pass "dw front asks the gate again before each retry: the retries stop once the user types (exit 75)"
+else
+  fail "dw front retrying while the user types (exit $code): calls $(tr '\n' ';' < "$scratch/front-calls" 2>/dev/null) / $out"
+fi
+
+# Arrange: an app that is not in front, and the user begins to type right after dw front's first gate
+rm -f "$scratch/front-calls" "$scratch/front-gates"
+# Act
+DW_CHECK_TYPING_FROM=2 in_dw front_with_stand_ins cmd_front TextEdit
+# Assert: exit 75, and neither a Dock click nor a launch takes the focus
+if [ "$code" = 75 ] && [ ! -s "$scratch/front-calls" ]; then
+  pass "dw front asks the gate again before it clicks an app's Dock icon or launches it (exit 75, nothing takes the focus)"
+else
+  fail "dw front on an app after the user began to type (exit $code): calls $(tr '\n' ';' < "$scratch/front-calls" 2>/dev/null) / $out"
+fi
+
+# Arrange: nobody types, and the window comes to the front at the third focus call
+rm -f "$scratch/front-calls" "$scratch/front-gates"
+# Act
+DW_CHECK_FOCUSED_AFTER=3 in_dw front_with_stand_ins cmd_front w-42 TextEdit
+# Assert: dw front succeeds after two retries, and the gate was asked four times: at the start, before the
+# Dock click and before each retry
+if [ "$code" = 0 ] && [ "$out" = "front: w-1 Finder" ] && [ "$(cat "$scratch/front-gates" 2>/dev/null)" = 4 ] \
+  && [ "$(tr '\n' ';' < "$scratch/front-calls" 2>/dev/null)" = "focus-window --window-id w-42;dock TextEdit;focus-window --window-id w-42;focus-window --window-id w-42;" ]; then
+  pass "dw front brings a window from another desktop to the front, asking the gate once before each step that takes the focus"
+else
+  fail "dw front without typing (exit $code, gates $(cat "$scratch/front-gates" 2>/dev/null)): calls $(tr '\n' ';' < "$scratch/front-calls" 2>/dev/null) / $out"
+fi
+rm -f "$scratch/front-calls" "$scratch/front-gates" "$DW_HOME/activity-action"
+
 echo "== records"
 dir="$RECORDS/hundred"
 mkdir -p "$dir/pages"
