@@ -15,7 +15,7 @@ Judge a change by that. The HUD is with the user all day, over any app, like a p
 | `scripts/dw` | the helper: every command the agent runs. One function per command, dispatched at the bottom |
 | `hud/HUD.swift` | the HUD class: stored views, launch, timers, settings, stop, lifecycle, and the paths of the state files |
 | `hud/Bar.swift` | the status bar, its click-through, and the session state (`currentActivity`) |
-| `hud/Border.swift`, `hud/BorderGlow.swift` | the glowing blue border around the screen while the walkthrough acts, and its fade: a click-through window per screen that stretches one small image; the image's pixels and the fade's steps are plain functions |
+| `hud/Border.swift`, `hud/BorderGlow.swift` | the glowing blue border around the screen while the walkthrough acts, and its fade: a click-through window per screen that stretches one small image; the line's width, the image's pixels and the fade's steps are plain functions |
 | `hud/ActingLabel.swift`, `hud/ActingRules.swift` | the acting label (`Claude using Mac` on its plate beside the stop button) and the rules of the acting UI as plain functions: the label's timing, when the border and the label show, what VoiceOver hears, the widths at the end of the bar |
 | `hud-tests/`, `scripts/hud-unit`, `scripts/hud-acting-check` | the checks of the acting UI (see "Checks for the acting UI" below): `support/` what both share, `unit/` the plain functions and the label drawn off screen, `acting/` the real HUD made to act |
 | `hud/Explainer.swift`, `explainer/page.html` | the explainer panel and the template of a page; the reading panel shared with the note, and Command-C for a selection in either (`PageSelection`) |
