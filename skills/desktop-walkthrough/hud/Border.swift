@@ -109,17 +109,15 @@ extension HUD {
 
     /// Width of the line on one screen, in points.
     ///
-    /// Why it exists: the width is the user's choice (the setting `border.width`, two points unless
-    /// changed), and two rules of the display bound it. Called by {@link HUD.applyBorderImage}
+    /// Why it exists: the setting, the screen and "Increase contrast" are read here, and
+    /// {@link BorderGlow.lineWidth} bounds the width. Called by {@link HUD.applyBorderImage}
     /// for every screen, on every refresh tick and when the setting changes.
     ///
     /// @param screen - The screen the line surrounds; its scale gives the size of one physical pixel.
-    /// @returns The chosen width, at least one physical pixel, and at least two points with "Increase contrast".
+    /// @returns The width {@link BorderGlow.lineWidth} gives for the setting on this screen.
     private func performingBorderWidth(on screen: NSScreen) -> CGFloat {
-        let chosen = CGFloat(settings.value("border.width"))
-        // Thinner than one physical pixel is drawn as a faint blur
-        let visible = max(chosen, 1 / max(1, screen.backingScaleFactor))
-        return DisplayOptions.increaseContrast ? max(2, visible) : visible
+        CGFloat(BorderGlow.lineWidth(chosen: settings.value("border.width"), scale: Double(screen.backingScaleFactor),
+                                     increaseContrast: DisplayOptions.increaseContrast))
     }
 
     /// A transparent window that only shows the border's image and lets every click through.

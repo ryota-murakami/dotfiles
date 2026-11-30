@@ -257,6 +257,35 @@ final class ActingCheck {
         w13.equal(hud.actingLabel.increaseContrast, increaseContrast, "label in its Increase contrast form")
         report.record("W13", "the border and the label follow Reduce motion, Reduce transparency and Increase contrast as this Mac has them", w13)
 
+        // W27. Written by the coverage audit of /gstack-ship.
+        // Value: protects=the live HUD started on a settings.json with border.width 64 draws an 8 pt line and keeps the
+        //   stretched middle (the whole screen) clear;
+        //   fails_when=performingBorderWidth stops calling BorderGlow.lineWidth or loses its ceiling, so every screen
+        //   turns 34 to 38% blue while the agent acts;
+        //   why_new=U24 and U25 call BorderGlow directly; the store's set() clamps, so only a file read at launch holds 64;
+        //   seam=none;
+        //   no_claim=what the settings card prints for the stored 64; the window server's pixels (R1 to R3)
+        // Arrange: the script wrote border.width 64 into the scratch settings.json, and the first border is built
+        var w27 = Expectation()
+        let lastRowOfWidest = 8 * scale - 1
+        // Act
+        let storedWidth = settings.value("border.width")
+        let onTheLine = Int(borderImage(0)?.pixel(64 * scale, lastRowOfWidest).alpha ?? 0)
+        let justInside = Int(borderImage(0)?.pixel(64 * scale, lastRowOfWidest + 1).alpha ?? 255)
+        let middle = Int(borderImage(0)?.pixel(64 * scale, 64 * scale).alpha ?? 255)
+        // Assert
+        w27.equal(storedWidth, 64, "border.width as settings.json holds it")
+        w27.equal(onTheLine, 255, "opacity of pixel row \(lastRowOfWidest), the last of an 8 pt line")
+        w27.isTrue(justInside < 255, found: "opacity of pixel row \(lastRowOfWidest + 1), just inside an 8 pt line: \(justInside)",
+                   expected: "below 255 (the glow, or nothing)")
+        w27.equal(middle, 0, "opacity of the image's middle, stretched over the screen")
+        // Act: back to the usual 2 pt for the rest of the run, the way the settings card sets it
+        settings.set("border.width", 2)
+        let rebuilt = reach(within: 1) { (self.borderImage(0)?.pixel(64 * scale, 2 * scale).alpha ?? 255) < 255 }
+        w27.isTrue(rebuilt, found: "opacity of pixel row \(2 * scale) after setting 2 pt: \(borderImage(0)?.pixel(64 * scale, 2 * scale).alpha ?? 255)",
+                   expected: "below 255 (a line of 2 pt)")
+        report.record("W27", "a border width edited by hand far above the slider's top is drawn as an 8-point line, and the screen's middle stays clear", w27)
+
         // W14. Assert: a label for assistive tools, and the bar's own rule for the pointer
         var w14 = Expectation()
         w14.equal(hud.actingLabel.isAccessibilityElement(), true, "the label is an accessibility element")
@@ -402,6 +431,43 @@ final class ActingCheck {
         w18.isTrue(glowExpected ? (inside > 0 && inside < 255) : inside == 0, found: "opacity of the image 3 pt in with a line of 2 pt: \(inside)",
                    expected: glowExpected ? "the glow, between 1 and 254" : "0 (Reduce transparency or Increase contrast: no glow)")
         report.record("W18", "the border's settings reach it at once: its switch takes it away and brings it back, its width builds a new image", w18)
+
+        // W28. Written by the coverage audit of /gstack-ship.
+        // Value: protects=the width setting stops at 8 pt, the widest line drawn, and its thinnest line is one physical
+        //   pixel on this screen (two points with Increase contrast);
+        //   fails_when=the slider's top goes back to a literal other than BorderGlow.widestLine (a dead zone above 8), or
+        //   performingBorderWidth hands lineWidth a scale of 1 on a Retina screen, or Increase contrast fixed on;
+        //   why_new=W18 sets 4 and 2 pt only; Settings.swift and Border.swift are not in the unit build;
+        //   seam=none;
+        //   no_claim=how NSSlider draws its knob; on a Retina screen with Increase contrast off, the 0.5 pt half also
+        //   passes with no scale floor at all and with Increase contrast fixed off
+        var w28 = Expectation()
+        // Act: past the slider's top, the way the settings card sets the width
+        settings.set("border.width", 20)
+        reach(within: 1) { (self.borderImage(0)?.pixel(64 * scale, 8 * scale - 1).alpha ?? 0) == 255 }
+        // Assert
+        w28.equal(settings.value("border.width"), 8, "border.width stored after asking for 20")
+        w28.equal(Int(borderImage(0)?.pixel(64 * scale, 8 * scale - 1).alpha ?? 0), 255, "opacity of pixel row \(8 * scale - 1), the last of an 8 pt line")
+        let pastTheTop = Int(borderImage(0)?.pixel(64 * scale, 8 * scale).alpha ?? 255)
+        w28.isTrue(pastTheTop < 255, found: "opacity of pixel row \(8 * scale), just inside an 8 pt line: \(pastTheTop)", expected: "below 255")
+        // Act: the slider's bottom. One physical pixel on a Retina screen (0.5 pt) and on a 1x screen (1 pt) alike,
+        // two points with Increase contrast
+        settings.set("border.width", 0.5)
+        let solidRows = increaseContrast ? 2 * scale : 1
+        reach(within: 1) { (self.borderImage(0)?.pixel(64 * scale, solidRows).alpha ?? 255) < 255 }
+        // Assert
+        w28.equal(settings.value("border.width"), 0.5, "border.width stored after asking for 0.5")
+        w28.equal(Int(borderImage(0)?.pixel(64 * scale, solidRows - 1).alpha ?? 0), 255, "opacity of pixel row \(solidRows - 1), the last of the thinnest line")
+        let pastTheBottom = Int(borderImage(0)?.pixel(64 * scale, solidRows).alpha ?? 255)
+        w28.isTrue(pastTheBottom < 255, found: "opacity of pixel row \(solidRows), after the thinnest line: \(pastTheBottom)",
+                   expected: "below 255: the line is \(solidRows) pixel row(s) wide")
+        // Act: back to 2 pt for the rest of the run
+        settings.set("border.width", 2)
+        let restored = reach(within: 1) {
+            (self.borderImage(0)?.pixel(64 * scale, 2 * scale - 1).alpha ?? 0) == 255 && (self.borderImage(0)?.pixel(64 * scale, 2 * scale).alpha ?? 255) < 255
+        }
+        w28.isTrue(restored, found: "pixel rows \(2 * scale - 1) and \(2 * scale) did not show a line of 2 pt", expected: "a line of 2 pt again")
+        report.record("W28", "the border's width setting stops at 8 pt, and its thinnest line is one physical pixel (two points with Increase contrast)", w28)
     }
 
     // MARK: D, typing
