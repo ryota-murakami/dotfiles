@@ -80,8 +80,8 @@ func borderGlowWidthTests(_ report: TestReport) {
 
     // Value: protects=the image's unstretched margin holds the widest line and its whole glow, so the stretched middle
     //   (the whole screen) stays clear;
-    //   fails_when=widestLine or the reach grows past the cap (a line of 16.5 pt already tints the middle) without a
-    //   wider image;
+    //   fails_when=widestLine moves off 8 pt, or the image no longer keeps the 8 pt line's glow out of its stretched
+    //   middle (a line of about 18 pt already tints it);
     //   why_new=U16 and U23 draw a 2-point line only;
     //   seam=none;
     //   no_claim=the slider's top itself (Settings.swift reads BorderGlow.widestLine)
