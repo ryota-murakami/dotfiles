@@ -1,0 +1,57 @@
+#!/bin/bash
+# hud-unit — unit and render tests of the HUD's acting UI (the screen border and the acting label).
+#
+# Why it exists: the HUD's Swift had no tests, and how the border falls off, when the label shows and
+# what it draws are rules a check can read without a screen. This script compiles the three files
+# that hold them (hud/ActingRules.swift, hud/BorderGlow.swift, hud/ActingLabel.swift) with the tests
+# in hud-tests/unit and runs the result: the U tests call the plain functions, the V tests draw the label
+# off screen. It needs no screen and no permission, so it runs in CI and over ssh too.
+# references/developing.md, "Checks for the acting UI", says what each id covers.
+#
+# Usage: scripts/hud-unit              one line per test as scripts/dw-check prints them, then a last
+#                                      line with the counts and the time taken. Exit 0 when every
+#                                      test passed, 1 otherwise (S1, no swiftc, and S2, a failed
+#                                      build, included), 2 for an unknown argument
+#        scripts/hud-unit -h | --help  this text
+set -u
+
+# The header comment above is the usage text. It is read before the folder changes below: the script
+# may have been called by a path that is relative to the caller's folder
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
+# Every argument is read before anything runs
+for argument in "$@"; do
+  case "$argument" in
+    -h|--help) usage; exit 0 ;;
+    # A usage error names what it did not understand, on standard error, before the usage text
+    *) echo "hud-unit: unknown argument: $argument (it takes none; -h prints this text)" >&2; usage >&2; exit 2 ;;
+  esac
+done
+cd "$(dirname "$0")/.." || exit 1
+
+# The tests' last line counts the time from here, the build included
+HUD_CHECK_STARTED=$(date +%s)
+export HUD_CHECK_STARTED
+
+# S1: the compiler
+if ! command -v swiftc >/dev/null 2>&1; then
+  echo "  ✗ S1 swiftc: not found, expected the Swift compiler; install the Xcode Command Line Tools: xcode-select --install"
+  echo "hud-unit: 1 of 1 failed in 0.0 s"
+  exit 1
+fi
+
+# S2: the build, in a scratch folder that goes with the run
+if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
+  echo "  ✗ S2 build: no scratch folder could be made, expected mktemp -d to give one"
+  echo "hud-unit: 1 of 1 failed in 0.0 s"
+  exit 1
+fi
+trap 'rm -rf "$scratch"' EXIT
+if ! swiftc -swift-version 5 hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift \
+  hud-tests/support/*.swift hud-tests/unit/*.swift -o "$scratch/hud-unit" 2> "$scratch/build.log"; then
+  echo "  ✗ S2 build: swiftc failed, expected the tests to compile; the compiler's errors follow"
+  cat "$scratch/build.log"
+  echo "hud-unit: 1 of 1 failed in $(($(date +%s) - HUD_CHECK_STARTED)).0 s"
+  exit 1
+fi
+
+"$scratch/hud-unit"

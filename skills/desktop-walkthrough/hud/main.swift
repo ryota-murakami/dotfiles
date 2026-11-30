@@ -7,12 +7,6 @@
 // sends, drawn large). Built by `scripts/dw`.
 import AppKit
 
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-// Dark whatever the system theme is: native controls, menus and system colours follow
-app.appearance = hudAppearance
-allowCursorInBackground()
-installEditMenu()
-startActivationObserver()
-let hud = HUD()
-app.run()
+// Kept here for as long as the app runs: the HUD's timers hold it weakly
+let hud = startHUD()
+NSApplication.shared.run()

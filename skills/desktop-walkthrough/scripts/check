@@ -5,10 +5,29 @@
 # variable followed by a multibyte character, twice; the hooks module type-checked a different way
 # each time). save-my-skill's save.sh runs this file whenever a skill ships one.
 #
-# Usage: scripts/check   exit 0 when every check passed; a missing optional tool is reported and skipped
+# Usage: scripts/check              exit 0 when every check passed; a missing optional tool is reported and skipped
+#        scripts/check --screen     also run scripts/hud-acting-check: the real HUD on a scratch state folder,
+#                                   made to act (a second status bar and the screen border show for about 20 s).
+#                                   Exit 3 when everything else passed and that check could not look ("not
+#                                   checked": no screen session, or no captures allowed): that is not a pass
+#        scripts/check -h | --help  this text
 set -u
-cd "$(dirname "$0")/.." || exit 1
 failed=""
+
+# The header comment above is the usage text. It is read before the folder changes below: the script
+# may have been called by a path that is relative to the caller's folder
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
+screen=0
+# Every argument is read before anything runs: a mistyped one after --screen stops the run too
+for argument in "$@"; do
+  case "$argument" in
+    --screen) screen=1 ;;
+    -h|--help) usage; exit 0 ;;
+    # A usage error names what it did not understand, on standard error, before the usage text
+    *) echo "check: unknown argument: $argument (it takes --screen and -h)" >&2; usage >&2; exit 2 ;;
+  esac
+done
+cd "$(dirname "$0")/.." || exit 1
 
 # Run one named check; remember its name when it fails
 run() {
@@ -22,12 +41,23 @@ run() {
 # The scripts parse under macOS /bin/bash 3.2
 bash_syntax() {
   /bin/bash -n scripts/dw && /bin/bash -n scripts/check && /bin/bash -n scripts/typecheck-hooks && /bin/bash -n scripts/hud-golden \
-    && /bin/bash -n scripts/handout-check && /bin/bash -n scripts/dw-check
+    && /bin/bash -n scripts/handout-check && /bin/bash -n scripts/dw-check && /bin/bash -n scripts/hud-unit \
+    && /bin/bash -n scripts/hud-acting-check
 }
 
 # bash 3.2 reads "$name（" as a longer variable name and stops with "unbound variable": brace it
 multibyte_after_variable() {
-  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/hud-golden scripts/handout-check scripts/dw-check
+  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check
+}
+
+# The acting check's own sources build against the HUD (every hud/*.swift but its entry point): a
+# change under hud/ cannot break them unseen, though the check itself runs only with --screen
+acting_check_types() {
+  local sources=() file
+  for file in hud/*.swift; do
+    [ "$file" = hud/main.swift ] || sources+=("$file")
+  done
+  swiftc -typecheck "${sources[@]}" hud-tests/support/*.swift hud-tests/acting/*.swift
 }
 
 # Manifest and hooks module as the engine reads them; only problems are printed
@@ -124,12 +154,15 @@ PY
 
 run "bash syntax (/bin/bash 3.2)" bash_syntax
 if command -v shellcheck >/dev/null 2>&1; then
-  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check
+  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check
 else
   echo "== shellcheck: skipped (brew install shellcheck)"
 fi
 run "bash 3.2: brace a variable followed by a multibyte character" multibyte_after_variable
 run "HUD: swiftc -typecheck" swiftc -typecheck hud/*.swift
+run "HUD acting check: swiftc -typecheck" acting_check_types
+# The acting UI's rules and the label's drawing, off screen (the U and V tests)
+run "HUD: unit and render tests of the acting UI" scripts/hud-unit
 run "Handout renderer: swiftc -typecheck" swiftc -typecheck handout/*.swift
 run "Handout: codes, SKILL.md table and marker agree" handout_contract
 if command -v python3 >/dev/null 2>&1; then
@@ -168,8 +201,29 @@ else
   echo "== dw handout renderer cases and HUD golden: skipped (they need a logged-in macOS session and jq)"
 fi
 
+# The real HUD, made to act: only when asked, because it shows on the screen of whoever runs this
+not_checked=""
+if [ "$screen" = 1 ]; then
+  printf '== %s\n' "HUD: the acting check (scripts/hud-acting-check)"
+  scripts/hud-acting-check
+  acting=$?
+  # Status 3: nothing failed, and the check could not look. That is neither a failure nor a pass
+  if [ "$acting" = 3 ]; then
+    not_checked="scripts/hud-acting-check (its last line says why)"
+  elif [ "$acting" != 0 ]; then
+    failed="$failed
+  - HUD: the acting check"
+  fi
+else
+  echo "== HUD acting check: not run (scripts/check --screen runs it; a second status bar and the screen border show for about 20 s)"
+fi
+
 if [ -n "$failed" ]; then
   printf '✗ failed:%s\n' "$failed"
   exit 1
+fi
+if [ -n "$not_checked" ]; then
+  echo "- not checked: $not_checked. Every other check passed, and this is not a pass"
+  exit 3
 fi
 echo "✓ all checks passed"

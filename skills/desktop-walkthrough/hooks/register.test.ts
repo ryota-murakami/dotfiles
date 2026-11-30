@@ -164,6 +164,28 @@ test('the bar says the skill is being updated while the HUD is built', () => {
   expect(toolClass).toBe('skill')
 })
 
+test('the bar says the skill is being updated while the acting check runs by its path', () => {
+  // Arrange
+  const input = { command: '~/.claude/skills/desktop-walkthrough/scripts/hud-acting-check --no-screen' }
+
+  // Act
+  const toolClass = classifyTool('Bash', input)
+
+  // Assert
+  expect(toolClass).toBe('skill')
+})
+
+test('the bar says the skill is being updated while the unit tests of the HUD run by their path', () => {
+  // Arrange
+  const input = { command: '/Users/someone/dotfiles/skills/desktop-walkthrough/scripts/hud-unit' }
+
+  // Act
+  const toolClass = classifyTool('Bash', input)
+
+  // Assert
+  expect(toolClass).toBe('skill')
+})
+
 test('running the dw helper is not taken for updating the skill', () => {
   // Arrange
   const input = { command: '~/.claude/skills/desktop-walkthrough/scripts/dw say "次の場所を開きます"' }
