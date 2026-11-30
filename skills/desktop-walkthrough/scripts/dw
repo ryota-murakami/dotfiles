@@ -109,19 +109,28 @@ hidden_note() {
   echo "note: the user has hidden the HUD${keys:+ (they bring it back with $keys)}: $1 shows when they do. Leave it hidden; say in the chat what is waiting if it cannot wait." >&2
 }
 
+# End the command when the user pressed stop (exit 130). Called by gate() at each of its looks.
+honor_stop() {
+  if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
+}
+
 # Honor the HUD before acting: stop aborts (exit 130), a message being typed in the HUD waits.
-# The wait is bounded so a tool call never hangs the session: exit 75 means "still typing".
+# The wait is bounded so a tool call never hangs the session: exit 75 means "still typing". The bound is one
+# for the whole command, however often it asks (regate): gate_waited counts the half seconds of its waits.
+gate_waited=0
 gate() {
   local waited=0 limit="${DW_GATE_WAIT:-100}"
-  if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
+  honor_stop
   # A flag left by a HUD that is gone is stale, so only a live HUD can make the agent wait
   while hud_alive && [ -f "$DW_HOME/typing" ]; do
     [ "$waited" = 0 ] && echo "✍️ the user is typing a message in the HUD: waiting" >&2
-    sleep 1; waited=$((waited + 1))
-    if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
-    if [ "$waited" -ge "$limit" ]; then echo "✍️ the user is still typing after ${limit}s: do nothing else; run 'dw gate' again to keep waiting" >&2; exit 75; fi
+    sleep 1; waited=1; gate_waited=$((gate_waited + 2))
+    honor_stop
+    if [ "$gate_waited" -ge $((limit * 2)) ]; then echo "✍️ the user is still typing after ${limit}s: do nothing else; run 'dw gate' again to keep waiting" >&2; exit 75; fi
+    # Done typing: a short pause, then one more look. They may begin the next message meanwhile, or press stop
+    if [ ! -f "$DW_HOME/typing" ]; then sleep 0.5; gate_waited=$((gate_waited + 1)); honor_stop; fi
   done
-  [ "$waited" -gt 0 ] && { echo "▶ resumed" >&2; sleep 0.5; }
+  [ "$waited" = 1 ] && echo "▶ resumed" >&2
   return 0
 }
 
