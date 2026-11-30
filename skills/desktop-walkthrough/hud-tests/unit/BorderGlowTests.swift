@@ -1,5 +1,6 @@
-// Unit tests of hud/BorderGlow.swift (U11 to U17, U22, U23): the border's line, its glow, its rounded
-// outline, the stretchable image (on a Retina screen too), the fade, and when the glow is left out. Expected values of the opacity are compared within
+// Unit tests of hud/BorderGlow.swift (U11 to U17, U22 to U25): the border's line, its glow, its rounded
+// outline, the stretchable image (on a Retina screen too), the fade, when the glow is left out, and how
+// wide the line may be. Expected values of the opacity are compared within
 // 0.0005, other decimals within 1e-9 unless a test says otherwise.
 import Foundation
 
@@ -44,6 +45,60 @@ func borderGlowRetinaTests(_ report: TestReport) {
         expect.isTrue(zip(justInsideTheLine, [24, 59, 96, 96]).allSatisfy { abs($0 - $1) <= 1 },
                       found: "fifth pixel row, just inside the line: \(justInsideTheLine)", expected: "[24, 59, 96, 96] with each byte within 1")
         expect.equal(pixel(128, 128), [0, 0, 0, 0], "pixel in the middle")
+    }
+}
+
+/// U24 and U25: how wide the line may be. Printed after U23.
+func borderGlowWidthTests(_ report: TestReport) {
+    // Value: protects=a settings.json edited by hand to a border.width far above the slider's 8 pt draws an 8-point
+    //   line, and the thin and "Increase contrast" floors still hold;
+    //   fails_when=lineWidth() loses its upper bound (the screen turns visibly blue from about 18 pt, solid from 65 pt) or
+    //   one of its floors;
+    //   why_new=the store hands a stored number over as it is and only the slider clamps, so nothing else bounds it;
+    //   seam=none;
+    //   no_claim=what the settings card prints for such a value (the stored number)
+    report.test("U24", "a border width far above the slider's top is drawn as an 8-point line, and the thin and Increase contrast floors hold") { expect in
+        // Arrange
+        let handEdited = 64.0
+        let absurd = 1_000_000.0
+        // Act
+        let fromHandEdited = BorderGlow.lineWidth(chosen: handEdited, scale: 2, increaseContrast: false)
+        let fromAbsurd = BorderGlow.lineWidth(chosen: absurd, scale: 1, increaseContrast: false)
+        let fromHandEditedWithContrast = BorderGlow.lineWidth(chosen: handEdited, scale: 2, increaseContrast: true)
+        let inRange = BorderGlow.lineWidth(chosen: 4, scale: 2, increaseContrast: false)
+        let thinOnRetina = BorderGlow.lineWidth(chosen: 0.1, scale: 2, increaseContrast: false)
+        let thinOnOneX = BorderGlow.lineWidth(chosen: 0.1, scale: 1, increaseContrast: false)
+        let thinWithContrast = BorderGlow.lineWidth(chosen: 1, scale: 2, increaseContrast: true)
+        // Assert
+        expect.near(fromHandEdited, 8, within: 1e-9, "width for a stored 64 pt")
+        expect.near(fromAbsurd, 8, within: 1e-9, "width for a stored 1,000,000 pt")
+        expect.near(fromHandEditedWithContrast, 8, within: 1e-9, "width for a stored 64 pt with Increase contrast")
+        expect.near(inRange, 4, within: 1e-9, "width for a stored 4 pt")
+        expect.near(thinOnRetina, 0.5, within: 1e-9, "width for a stored 0.1 pt on a Retina screen (one physical pixel)")
+        expect.near(thinOnOneX, 1, within: 1e-9, "width for a stored 0.1 pt on a 1x screen (one physical pixel)")
+        expect.near(thinWithContrast, 2, within: 1e-9, "width for a stored 1 pt with Increase contrast")
+    }
+
+    // Value: protects=the image's unstretched margin holds the widest line and its whole glow, so the stretched middle
+    //   (the whole screen) stays clear;
+    //   fails_when=widestLine moves off 8 pt, or the image no longer keeps the 8 pt line's glow out of its stretched
+    //   middle (a line of about 18 pt already tints it);
+    //   why_new=U16 and U23 draw a 2-point line only;
+    //   seam=none;
+    //   no_claim=the slider's top itself (Settings.swift reads BorderGlow.widestLine)
+    report.test("U25", "the border's image keeps its middle clear for the widest line the setting allows") { expect in
+        // Arrange
+        let widest = BorderGlow.lineWidth(chosen: 64, scale: 1, increaseContrast: false)
+        // Act
+        let bytes = BorderGlow.pixels(scale: 1, lineWidth: widest, glow: true)
+        func pixel(_ column: Int, _ row: Int) -> [Int] {
+            let offset = (row * 129 + column) * 4
+            return bytes[offset..<(offset + 4)].map { Int($0) }
+        }
+        // Assert
+        expect.near(widest, 8, within: 1e-9, "widest line")
+        expect.equal(pixel(64, 7), [64, 156, 255, 255], "eighth pixel row, the widest line's last point")
+        expect.equal(pixel(64, 64), [0, 0, 0, 0], "pixel in the middle, stretched over the screen")
     }
 }
 

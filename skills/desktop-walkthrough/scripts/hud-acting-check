@@ -80,10 +80,13 @@ HUD_ACTING_CHECK_RUN="$HUD_CHECK_STARTED-$$-$RANDOM"
 export HUD_ACTING_CHECK_RUN
 printf '%s\n' "$HUD_ACTING_CHECK_RUN" > "$scratch/.hud-acting-check"
 # Small, quiet and off the keyboard: no Mirror, no Explainer, no sound, and no system-wide shortcut
-# (a registered hot key is taken from every other app, the HUD the user is watching included)
+# (a registered hot key is taken from every other app, the HUD the user is watching included).
+# border.width lies far above the slider's top, as in a settings.json edited by hand: W27 reads the
+# first border's line, then sets the width to 2 pt for the rest of the run
 cat > "$scratch/settings.json" <<'JSON'
 {
   "ask.sound": 0,
+  "border.width": 64,
   "explain.visible": 0,
   "feedback.sound": 0,
   "hud.toggleKey": 0,

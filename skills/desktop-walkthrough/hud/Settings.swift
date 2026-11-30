@@ -97,7 +97,7 @@ final class SettingsStore {
         Setting(id: "border.performing", section: "bar", title: "実演中は画面の端を青く光る枠で囲む", symbol: "rectangle.dashed",
                 kind: .toggle, defaultValue: 1, short: "実演中の枠"),
         Setting(id: "border.width", section: "bar", title: "枠の線の太さ", symbol: "lineweight",
-                kind: .slider(min: 0.5, max: 8, step: 0.5), defaultValue: 2, short: "枠の太さ", unit: "pt"),
+                kind: .slider(min: 0.5, max: BorderGlow.widestLine, step: 0.5), defaultValue: 2, short: "枠の太さ", unit: "pt"),
         Setting(id: "bar.reset", section: "bar", title: "位置と幅", symbol: "arrow.counterclockwise",
                 kind: .action(button: "リセット", destructive: false), short: "バーを初期位置へ"),
         Setting(id: "ask.sound", section: "ask", title: "確認時にサウンドを鳴らす", symbol: "speaker.wave.2",

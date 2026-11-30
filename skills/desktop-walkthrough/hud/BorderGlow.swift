@@ -22,8 +22,10 @@ enum BorderGlow {
     static let cornerRadius = 15.0
     /// Points the glow reaches inside the line; beyond it the screen is clear.
     static let reach = 48.0
+    /// The widest line the image is built for, in points: the top of the setting `border.width`.
+    static let widestLine = 8.0
     /// Points of the image that are never stretched, on every side: more than the widest line
-    /// (8) with the reach, and more than the corner radius.
+    /// with the reach, and more than the corner radius.
     static let cap = 64.0
     /// Side of the stretchable image in points: a cap on each side and one point between them.
     static let side = 129.0
@@ -63,6 +65,33 @@ enum BorderGlow {
         let inside = depth - lineWidth
         if !glow || inside > reach { return 0 }
         return 0.29 * exp(-inside / 1.6) + 0.13 * exp(-inside * inside / 512)
+    }
+
+    /// Width of the line on one screen, in points.
+    ///
+    /// Why it exists: the width is the user's choice (the setting `border.width`, two points unless
+    /// changed), and the display and the image bound it. `settings.json` is read as it is, so a value
+    /// edited by hand can lie far above the slider's top; the image keeps its middle clear only for
+    /// lines up to {@link BorderGlow.widestLine}, and a wider line spreads the glow over the stretched
+    /// middle until the whole screen is blue. Called by {@link HUD.applyBorderImage} (through
+    /// `performingBorderWidth`) for every screen, on every refresh tick and when the setting changes.
+    ///
+    /// @param chosen - The setting `border.width`, in points, as it is stored.
+    /// @param scale - Pixels per point of the screen; one physical pixel is the thinnest line drawn.
+    /// @param increaseContrast - The system's "Increase contrast": the line is at least two points.
+    /// @returns The chosen width, at least one physical pixel (two points with "Increase contrast"),
+    ///   and at most {@link BorderGlow.widestLine}.
+    ///
+    /// @example
+    /// ```swift
+    /// BorderGlow.lineWidth(chosen: 64, scale: 2, increaseContrast: false)  // 8
+    /// ```
+    static func lineWidth(chosen: Double, scale: Double, increaseContrast: Bool) -> Double {
+        // Thinner than one physical pixel is drawn as a faint blur
+        let visible = max(chosen, 1 / max(1, scale))
+        let wanted = increaseContrast ? max(2, visible) : visible
+        // Above the slider's top (a settings.json edited by hand): the widest line the image is built for
+        return min(widestLine, wanted)
     }
 
     /// The stretchable image of the border.
