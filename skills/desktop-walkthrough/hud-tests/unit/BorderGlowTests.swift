@@ -52,7 +52,8 @@ func borderGlowRetinaTests(_ report: TestReport) {
 func borderGlowWidthTests(_ report: TestReport) {
     // Value: protects=a settings.json edited by hand to a border.width far above the slider's 8 pt draws an 8-point
     //   line, and the thin and "Increase contrast" floors still hold;
-    //   fails_when=lineWidth() loses its upper bound (the screen fills with blue from about 16.5 pt) or one of its floors;
+    //   fails_when=lineWidth() loses its upper bound (the screen turns visibly blue from about 18 pt, solid from 65 pt) or
+    //   one of its floors;
     //   why_new=the store hands a stored number over as it is and only the slider clamps, so nothing else bounds it;
     //   seam=none;
     //   no_claim=what the settings card prints for such a value (the stored number)
