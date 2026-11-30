@@ -21,7 +21,7 @@ export { maskSecrets } from './secrets'
  * - `bridge/mod.log`       mod → dw   one line per load: time and session id
  * - `bridge/state.json`    mod → HUD  `{ busy, turnId, stopped, sessionId, at }`
  * - `bridge/inbox.jsonl`   HUD → mod  `{"text": "..."}` lines typed in the HUD's message box
- * - `bridge/control.jsonl` HUD → mod  `{"cmd": "stop" | "resume"}` lines from the stop button or shortcut
+ * - `bridge/control.jsonl` HUD → mod  `{"cmd": "stop" | "resume"}` lines from the bar's stop (the ring) or the shortcut
  * - `bridge/stop`          both       "on" / "off": the one source of truth for stop
  * - `bridge/tool-class`    mod → HUD  what the newest tool call of the running turn is: "skill", "waiting" or "other"
  * - `bridge/tool-at`       mod → HUD  rewritten at every tool call: the agent reacted (ends the HUD's delivery progress)
@@ -471,7 +471,7 @@ export const register: Register = on => {
       const p = await paths($)
       // Any tool call is a reaction: it ends the delivery progress of a press the HUD is still showing
       if (await isHudAlive($)) await $.fs.write(p.toolAt, String(Date.now())).catch(() => undefined)
-      // The class of this call, for the state badge of the bar
+      // The class of this call, for the state ring at the end of the bar
       const toolClass = classifyTool(e.tool, input)
       if (toolClass !== undefined && (await isHudAlive($))) await $.fs.write(p.toolClass, toolClass).catch(() => undefined)
       if ((await isHudAlive($)) && showsToolOnBar(e.tool, isGuiCommand, await $.fs.exists(p.ask))) {

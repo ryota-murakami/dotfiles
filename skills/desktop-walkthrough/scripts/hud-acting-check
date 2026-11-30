@@ -1,7 +1,7 @@
 #!/bin/bash
 # hud-acting-check — the real HUD, made to act on a scratch state folder, read from inside its own process.
 #
-# Why it exists: the screen border and the acting label ("Claude using Mac") show only while a
+# Why it exists: the screen border and Claude's arc around the stop show only while a
 # walkthrough acts, and whether the state files really reach them, in every state and form, could
 # only be seen by running a walkthrough and looking. This script builds every hud/*.swift but
 # hud/main.swift together with hud-tests/acting, with dw's own flags, and becomes that program: the

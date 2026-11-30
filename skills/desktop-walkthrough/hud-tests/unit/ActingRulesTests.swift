@@ -1,127 +1,79 @@
-// Unit tests of hud/ActingRules.swift: the label's dots and band (U1 to U8), the end of the bar
-// (U9, U10), and what shows and what is said while the walkthrough acts (U18 to U21).
-// Each test is named by what the user sees and compares with hard-coded values.
+// Unit tests of hud/ActingRules.swift: the state ring's arc and words (U8, U19, U30 to U33), the end
+// of the bar (U9, U10), and what shows and what is said while the walkthrough acts (U18, U20, U21).
+// Each test is named by what the user sees and compares with hard-coded values. U1 to U7 held the
+// dots and the band of light of the acting label ("Claude using Mac"); they went with the label.
 import Foundation
 
-/// U1 to U8: how the acting label's dots and light run.
-func actingTimingTests(_ report: TestReport) {
-    report.test("U1", "the acting label starts with no dots and gains one every 0.4 seconds up to three") { expect in
+/// U8, U30 and U33: how Claude's arc turns and how the ring's words grow and fold.
+func ringTimingTests(_ report: TestReport) {
+    report.test("U30", "Claude's arc goes once around the stop every 1.1 seconds, clockwise from the top") { expect in
         // Arrange
-        let moments = [0.0, 0.4, 0.8, 1.2]
+        let moments = [0.0, 0.275, 0.55, 0.825, 1.1, 1.375]
         // Act
-        let dots = moments.map { ActingTiming.dotCount(elapsed: $0) }
+        let angles = moments.map { RingTiming.arcAngle(elapsed: $0) }
         // Assert
-        expect.equal(dots, [0, 1, 2, 3], "dots at 0, 0.4, 0.8 and 1.2 s")
+        expect.equal(angles, [0, 90, 180, 270, 0, 90], "degrees from the top at 0, 0.275, 0.55, 0.825, 1.1 and 1.375 s")
     }
 
-    report.test("U2", "the dots start over after the third") { expect in
-        // Arrange
-        let moments = [1.6, 2.0]
-        // Act
-        let dots = moments.map { ActingTiming.dotCount(elapsed: $0) }
-        // Assert
-        expect.equal(dots, [0, 1], "dots at 1.6 and 2.0 s")
-    }
-
-    report.test("U3", "a dot does not show before its 0.4 seconds are up, and shows when they are") { expect in
-        // Arrange
-        let moments = [0.39, 0.79, 1.199, 1.2]
-        // Act
-        let dots = moments.map { ActingTiming.dotCount(elapsed: $0) }
-        // Assert
-        expect.equal(dots, [0, 1, 2, 3], "dots at 0.39, 0.79, 1.199 and 1.2 s")
-    }
-
-    report.test("U4", "the light enters before the first letter and is at the middle halfway through a pass") { expect in
-        // Arrange
-        let start = 0.0, halfway = 0.6
-        // Act
-        let entering = ActingTiming.bandCentre(elapsed: start)
-        let middle = ActingTiming.bandCentre(elapsed: halfway)
-        // Assert
-        expect.near(entering ?? .nan, -0.21, within: 1e-9, "band centre at 0 s")
-        expect.near(middle ?? .nan, 0.5, within: 1e-9, "band centre at 0.6 s")
-    }
-
-    report.test("U5", "nothing is lit between two passes") { expect in
-        // Arrange
-        let afterThePass = 1.2, beforeTheNext = 2.19, resting = 1.7
-        // Act
-        let first = ActingTiming.bandCentre(elapsed: afterThePass)
-        let second = ActingTiming.bandCentre(elapsed: beforeTheNext)
-        let light = ActingTiming.light(at: 0.5, elapsed: resting)
-        // Assert
-        expect.isTrue(first == nil, found: "band centre at 1.2 s: \(String(describing: first))", expected: "nil")
-        expect.isTrue(second == nil, found: "band centre at 2.19 s: \(String(describing: second))", expected: "nil")
-        expect.near(light, 0, within: 1e-9, "light on the middle letter at 1.7 s")
-    }
-
-    report.test("U6", "a new pass starts every 2.2 seconds") { expect in
-        // Arrange
-        let secondStart = 2.2, secondHalfway = 2.8
-        // Act
-        let entering = ActingTiming.bandCentre(elapsed: secondStart)
-        let middle = ActingTiming.bandCentre(elapsed: secondHalfway)
-        // Assert
-        expect.near(entering ?? .nan, -0.21, within: 1e-9, "band centre at 2.2 s")
-        expect.near(middle ?? .nan, 0.5, within: 1e-9, "band centre at 2.8 s")
-    }
-
-    report.test("U7", "a letter under the middle of the band is fully lit and one 0.21 of the label away is not") { expect in
-        // Arrange
-        let halfway = 0.6
-        // Act
-        let under = ActingTiming.light(at: 0.5, elapsed: halfway)
-        let away = ActingTiming.light(at: 0.71, elapsed: halfway)
-        let between = ActingTiming.light(at: 0.605, elapsed: halfway)
-        // Assert
-        expect.near(under, 1, within: 1e-9, "light at 0.5")
-        expect.near(away, 0, within: 1e-9, "light at 0.71")
-        expect.near(between, 0.5, within: 1e-9, "light at 0.605")
-    }
-
-    report.test("U8", "the label stands still under Reduce motion and when its setting is off") { expect in
+    report.test("U8", "the arc stands still under Reduce motion and when its setting is off") { expect in
         // Arrange
         let cases: [(settingOn: Bool, reduceMotion: Bool)] = [(true, true), (false, false), (true, false)]
         // Act
-        let animates = cases.map { ActingTiming.animates(settingOn: $0.settingOn, reduceMotion: $0.reduceMotion) }
+        let spins = cases.map { RingTiming.spins(settingOn: $0.settingOn, reduceMotion: $0.reduceMotion) }
         // Assert
-        expect.equal(animates, [false, false, true], "animates with Reduce motion, with the setting off, with neither")
+        expect.equal(spins, [false, false, true], "turns with Reduce motion, with the setting off, with neither")
+    }
+
+    report.test("U33", "the words grow out in 0.3 seconds, fold from wherever they are, and show or fold at once under Reduce motion") { expect in
+        // Arrange
+        let moments = [0.0, 0.15, 0.3, 0.6]
+        // Act
+        let growing = moments.map { RingTiming.revealProgress(from: 0, showing: true, elapsed: $0, animates: true) }
+        let foldingFromHalfway = RingTiming.revealProgress(from: 0.5, showing: false, elapsed: 0.15, animates: true)
+        let showingAtOnce = RingTiming.revealProgress(from: 0, showing: true, elapsed: 0, animates: false)
+        let foldingAtOnce = RingTiming.revealProgress(from: 1, showing: false, elapsed: 0, animates: false)
+        let shares = [0.0, 0.5, 1.0].map { RingTiming.revealedShare(progress: $0) }
+        // Assert
+        expect.equal(growing, [0, 0.5, 1, 1], "how far out at 0, 0.15, 0.3 and 0.6 s")
+        expect.equal(foldingFromHalfway, 0, "how far out 0.15 s after words halfway out were asked to fold")
+        expect.equal([showingAtOnce, foldingAtOnce], [1, 0], "how far out at once under Reduce motion, showing and folding")
+        expect.equal(shares, [0, 0.875, 1], "share of the plate drawn halfway and all the way out (an ease out)")
     }
 }
 
-/// U9 and U10: the end of the bar keeps one width, and a narrow bar leaves the label out.
-func trailingSlotTests(_ report: TestReport) {
-    report.test("U9", "the label is left out when the status line would get under 200 points") { expect in
+/// U9 and U10: the end of the bar keeps one width, and the words never reach past the status line.
+func barEndTests(_ report: TestReport) {
+    report.test("U9", "the words stay in the ring when they would reach past the start of the status line") { expect in
         // Arrange
-        let plate = 145.0
+        let statusStart = 38.0
         // Act
-        let atTheLimit = TrailingSlot.labelFits(barWidth: 734, plateWidth: plate)
-        let onePointLess = TrailingSlot.labelFits(barWidth: 733, plateWidth: plate)
+        let fromTheStart = BarEnd.wordsFit(wordsMinX: 38, statusMinX: statusStart)
+        let pastTheStart = BarEnd.wordsFit(wordsMinX: 37.5, statusMinX: statusStart)
+        let plate = BarEnd.wordsWidth(textWidth: 150.2)
         // Assert
-        expect.equal(atTheLimit, true, "fits on a bar of 734 pt")
-        expect.equal(onePointLess, false, "fits on a bar of 733 pt")
+        expect.equal([fromTheStart, pastTheStart], [true, false], "room for words starting at the status line, and half a point before it")
+        expect.near(plate, 175, within: 1e-9, "plate for words of 150.2 pt (rounded up, 12 pt of room on either side)")
     }
 
-    report.test("U10", "the end of the bar has one width whatever the state") { expect in
+    report.test("U10", "the end of the bar is 141 points in every state, 169 with the hand button, and its controls shrink on a thin bar") { expect in
         // Arrange
-        let textWidth = 124.28
+        let heights = [60.0, 34, 22]
         // Act
-        let plate = TrailingSlot.plateWidth(textWidth: textWidth)
-        let withLabel = TrailingSlot.width(plateWidth: 145, labelFits: true)
-        let withoutLabel = TrailingSlot.width(plateWidth: 145, labelFits: false)
-        let shortPlate = TrailingSlot.width(plateWidth: 30, labelFits: true)
+        let end = BarEnd.width(askShown: false)
+        let withTheHand = BarEnd.width(askShown: true)
+        let rings = heights.map { BarEnd.ringDiameter(barHeight: $0) }
+        let buttons = heights.map { BarEnd.buttonHeight(barHeight: $0) }
         // Assert
-        expect.near(plate, 145, within: 1e-9, "plate for a text of 124.28 pt")
-        expect.near(withLabel, 241, within: 1e-9, "slot with the label")
-        expect.near(withoutLabel, 132, within: 1e-9, "slot without the label")
-        expect.near(shortPlate, 132, within: 1e-9, "slot with a plate of 30 pt")
+        expect.near(end, 141, within: 1e-9, "end of the bar: three buttons, the divider, the ring, the resize handle")
+        expect.near(withTheHand, 169, within: 1e-9, "end of the bar with the hand button")
+        expect.equal(rings, [28, 28, 16], "the ring's diameter on bars of 60, 34 and 22 pt")
+        expect.equal(buttons, [26, 26, 18], "the buttons' height on bars of 60, 34 and 22 pt (never under the 18 of a symbol's image)")
     }
 }
 
-/// U18 to U21: every cue agrees about who has the Mac.
+/// U18 to U21 and U31, U32: every cue agrees about who has the Mac, and the ring's words say it.
 func actingRuleTests(_ report: TestReport) {
-    report.test("U18", "neither the border nor the label shows while the user types in the Mirror") { expect in
+    report.test("U18", "neither the border nor the acting words show while the user types in the Mirror") { expect in
         // Arrange
         let acting = true
         // Act
@@ -129,33 +81,63 @@ func actingRuleTests(_ report: TestReport) {
         let border = ActingRule.showsBorder(performing: acting, typing: false, hudHidden: false, settingOn: true)
         let borderWhileHidden = ActingRule.showsBorder(performing: acting, typing: false, hudHidden: true, settingOn: true)
         let borderSwitchedOff = ActingRule.showsBorder(performing: acting, typing: false, hudHidden: false, settingOn: false)
-        let labelWhileTyping = ActingRule.showsLabel(performing: acting, typing: true, fits: true, underNotch: false)
-        let label = ActingRule.showsLabel(performing: acting, typing: false, fits: true, underNotch: false)
-        let labelWithoutRoom = ActingRule.showsLabel(performing: acting, typing: false, fits: false, underNotch: false)
-        let labelUnderNotch = ActingRule.showsLabel(performing: acting, typing: false, fits: true, underNotch: true)
-        let labelAtRest = ActingRule.showsLabel(performing: false, typing: false, fits: true, underNotch: false)
+        let wordsWhileTyping = ActingRule.showsWords(sinceChange: 1, hovered: false, performing: acting, typing: true, fits: true, underNotch: false)
+        let words = ActingRule.showsWords(sinceChange: 1, hovered: false, performing: acting, typing: false, fits: true, underNotch: false)
+        let stoppedWordsWhileTyping = ActingRule.showsWords(sinceChange: 1, hovered: false, performing: false, typing: true, fits: true, underNotch: false)
         let handoffs = [ActingRule.handoff(performing: true, typing: false), ActingRule.handoff(performing: true, typing: true),
                         ActingRule.handoff(performing: false, typing: false)]
         // Assert
         expect.equal([borderWhileTyping, border, borderWhileHidden, borderSwitchedOff], [false, true, false, false],
                      "border while typing, acting, hidden, switched off")
-        expect.equal([labelWhileTyping, label, labelWithoutRoom, labelUnderNotch, labelAtRest], [false, true, false, false, false],
-                     "label while typing, acting, without room, under the notch, at rest")
+        expect.equal([wordsWhileTyping, words, stoppedWordsWhileTyping], [false, true, true],
+                     "words right after a change: acting while typing, acting, another state while typing")
         expect.equal(handoffs, [true, false, false], "the agent has the Mac while acting, while the user types, at rest")
     }
 
-    report.test("U19", "with Increase contrast the label is white at rest") { expect in
+    report.test("U31", "the words are out for 5 seconds after a change and while the pointer rests on the ring, never without room or under the notch") { expect in
+        // Arrange
+        func shows(_ since: Double?, hovered: Bool = false, fits: Bool = true, underNotch: Bool = false) -> Bool {
+            ActingRule.showsWords(sinceChange: since, hovered: hovered, performing: false, typing: false, fits: fits, underNotch: underNotch)
+        }
+        // Act
+        let timeline = [0.0, 4.999, 5.0].map { shows($0) }
+        let beforeAnyChange = shows(nil)
+        let hoveredLater = shows(60, hovered: true)
+        let onAReplacedClock = shows(-3)
+        let withoutRoom = shows(1, hovered: true, fits: false)
+        let underTheNotch = shows(1, hovered: true, underNotch: true)
+        // Assert
+        expect.equal(timeline, [true, true, false], "out 0, 4.999 and 5 s after the change")
+        expect.equal([beforeAnyChange, hoveredLater, onAReplacedClock], [false, true, false],
+                     "before any change, under the pointer a minute after it, after a change on a clock that was replaced since")
+        expect.equal([withoutRoom, underTheNotch], [false, false], "without room, under the notch (under the pointer, right after a change)")
+    }
+
+    report.test("U32", "the words name each state, and under the pointer add what a click does where a click does something") { expect in
+        // Arrange
+        let states: [Activity] = [.performing, .stopped, .waiting, .skill, .other]
+        // Act
+        let words = states.map { RingLook.words($0) }
+        let underThePointer = states.map { RingLook.hoverWords($0) ?? "nothing" }
+        // Assert
+        expect.equal(words, ["Claude が Mac を操作中", "停止しました", "待機中 — Mac はあなたの番です", "スキル更新中", "その他作業中"],
+                     "words while acting, stopped, waiting, at skill work, at other work")
+        expect.equal(underThePointer, ["クリックで停止", "クリックで解除", "nothing", "nothing", "nothing"],
+                     "what the words add under the pointer, in the same states")
+    }
+
+    report.test("U19", "with Increase contrast the words are white") { expect in
         // Arrange
         let contrast = true
         // Act
-        let white = ActingTiming.restingColour(increaseContrast: contrast)
-        let dim = ActingTiming.restingColour(increaseContrast: false)
+        let white = RingLook.wordsColour(increaseContrast: contrast)
+        let plain = RingLook.wordsColour(increaseContrast: false)
         // Assert
-        expect.equal([white.red, white.green, white.blue], [255, 255, 255], "resting colour with Increase contrast")
-        expect.equal([dim.red, dim.green, dim.blue], [150, 159, 180], "resting colour without it")
+        expect.equal([white.red, white.green, white.blue], [255, 255, 255], "words' colour with Increase contrast")
+        expect.equal([plain.red, plain.green, plain.blue], [233, 236, 245], "words' colour without it")
     }
 
-    report.test("U20", "the plate hides when any part of it lies under the notch or within 10 points of it, and shows below it") { expect in
+    report.test("U20", "the words fold when any part of them lies under the notch or within 10 points of it, and show below it") { expect in
         // Arrange
         let notch = CGRect(x: 771.5, y: 1085, width: 185, height: 32)
         func under(x: Double, y: Double) -> Bool {

@@ -2495,7 +2495,7 @@ if [ "$check_help_code" = 0 ] && [ ! -s "$scratch/arguments/check-help.err" ] \
   && [ "$(head -n 1 "$scratch/arguments/check-help.out")" = "check — static checks for the desktop-walkthrough skill; run before saving or committing it." ] \
   && grep -q '^ *scripts/check -h | --help  *this text$' "$scratch/arguments/check-help.out" \
   && [ "$unit_help_code" = 0 ] && [ ! -s "$scratch/arguments/unit-help.err" ] \
-  && [ "$(head -n 1 "$scratch/arguments/unit-help.out")" = "hud-unit — unit and render tests of the HUD's acting UI (the screen border and the acting label)." ] \
+  && [ "$(head -n 1 "$scratch/arguments/unit-help.out")" = "hud-unit — unit and render tests of the HUD's acting UI (the screen border and the state ring)." ] \
   && grep -q '^ *scripts/hud-unit -h | --help  *this text$' "$scratch/arguments/unit-help.out" \
   && [ "$acting_help_code" = 0 ] && [ ! -s "$scratch/arguments/acting-help.err" ] \
   && [ "$(head -n 1 "$scratch/arguments/acting-help.out")" = "hud-acting-check — the real HUD, made to act on a scratch state folder, read from inside its own process." ] \
@@ -2523,7 +2523,7 @@ else
   mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting"
   cp scripts/hud-unit scripts/hud-acting-check "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
-  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud-tests/support/Report.swift hud-tests/unit/main.swift hud-tests/acting/main.swift; do
+  for empty in hud/BorderGlow.swift hud/StateRing.swift hud-tests/support/Report.swift hud-tests/unit/main.swift hud-tests/acting/main.swift; do
     : > "$broken/$empty"
   done
   # Act
@@ -2563,7 +2563,7 @@ else
   failing="$scratch/failing-unit"
   mkdir -p "$failing/scripts" "$failing/hud" "$failing/hud-tests/support" "$failing/hud-tests/unit"
   cp scripts/hud-unit "$failing/scripts/"
-  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift "$failing/hud/"
+  cp hud/ActingRules.swift hud/BorderGlow.swift hud/StateRing.swift "$failing/hud/"
   cp hud-tests/support/*.swift "$failing/hud-tests/support/"
   cat > "$failing/hud-tests/unit/main.swift" <<'SWIFT'
 import Foundation

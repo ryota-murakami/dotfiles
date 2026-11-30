@@ -16,8 +16,8 @@ Judge a change by that. The HUD is with the user all day, over any app, like a p
 | `hud/HUD.swift` | the HUD class: stored views, launch, timers, settings, stop, lifecycle, and the paths of the state files |
 | `hud/Bar.swift` | the status bar, its click-through, and the session state (`currentActivity`) |
 | `hud/Border.swift`, `hud/BorderGlow.swift` | the glowing blue border around the screen while the walkthrough acts, and its fade: a click-through window per screen that stretches one small image; the line's width, the image's pixels and the fade's steps are plain functions |
-| `hud/ActingLabel.swift`, `hud/ActingRules.swift` | the acting label (`Claude using Mac` on its plate beside the stop button) and the rules of the acting UI as plain functions: the label's timing, when the border and the label show, what VoiceOver hears, the widths at the end of the bar |
-| `hud-tests/`, `scripts/hud-unit`, `scripts/hud-acting-check` | the checks of the acting UI (see "Checks for the acting UI" below): `support/` what both share, `unit/` the plain functions and the label drawn off screen, `acting/` the real HUD made to act |
+| `hud/StateRing.swift`, `hud/ActingRules.swift` | the state ring at the end of the bar (the stop with Claude's arc while the walkthrough acts, the state's symbol otherwise) with its words, and the rules of the acting UI as plain functions: the arc's and the words' timing, when the words and the border show, what VoiceOver hears, the widths at the end of the bar |
+| `hud-tests/`, `scripts/hud-unit`, `scripts/hud-acting-check` | the checks of the acting UI (see "Checks for the acting UI" below): `support/` what both share, `unit/` the plain functions and the ring and its words drawn off screen, `acting/` the real HUD made to act |
 | `hud/Explainer.swift`, `explainer/page.html` | the explainer panel and the template of a page; the reading panel shared with the note, and Command-C for a selection in either (`PageSelection`). The template's first script (recorded logs and hover links) runs in the Handout too: `packages/handout/hoverLinks.ts` takes it from between its two markers into the controller, so a change to it needs `pnpm build` and the committed `packages/handout/dist` |
 | `hud/Note.swift`, `explainer/note.html` | the note popup and the template of a note |
 | `hud/Reading.swift` | reading feedback: the progress kept in `progress.json`, the achievements, what a mark, an understood note and 次へ lead to |
@@ -37,7 +37,7 @@ Judge a change by that. The HUD is with the user all day, over any app, like a p
 | `hooks/mirror.ts`, `hooks/mirror.test.ts` | what the bridge reports for the mirror: it watches the terminal's drawing events and keeps the rows in the terminal's order |
 | `docs/claude-code-tui/` | how Claude Code draws its terminal UI: the rules the page follows, with where each was read |
 | `hud/Settings.swift`, `hud/SettingsCard.swift` | the options (add one line to the registry to add a setting; a slider shows a percentage unless its line names a `unit`) and the card that shows them |
-| `hud/Controls.swift` | shared controls: buttons, the state badge, tooltip-style placement (`popupFrame`), cursors, hot keys (`HotKey`), a shortcut of modifier keys alone (`ModifierChord`), a shortcut the user records (`Shortcut`, `ShortcutRecorder`), and the switch that hides every surface (`hudHidden`, applied by `NSWindow.setConcealed`) |
+| `hud/Controls.swift` | shared controls: buttons, tooltip-style placement (`popupFrame`), cursors, hot keys (`HotKey`), a shortcut of modifier keys alone (`ModifierChord`), a shortcut the user records (`Shortcut`, `ShortcutRecorder`), and the switch that hides every surface (`hudHidden`, applied by `NSWindow.setConcealed`) |
 | `hud/Appearance.swift` | the look every surface shares: the dark appearance, each surface's colour, the material behind translucent surfaces, the accessibility display settings |
 | `hooks/register.ts`, `hooks/register.test.ts` | the session bridge (the plugin's hooks module) and its tests |
 | `package.json`, `turbo.json`, `.github/workflows/desktop-walkthrough.yml` (repository root) | the workspace's tasks and the CI that runs them on every push and pull request touching the skill |
@@ -68,18 +68,18 @@ Everything the three parts say to each other goes through small files in the sta
 
 ## Checks for the acting UI
 
-The screen border and the acting label (`Claude using Mac`) show only while a walkthrough acts. Two scripts check them without one.
+The screen border and Claude's arc around the stop show only while a walkthrough acts, and the ring's words only after a change of state. Two scripts check them without one.
 
 | Command | Checks | Needs | Takes |
 | --- | --- | --- | --- |
-| `scripts/hud-unit` | the rules as plain functions (the U tests) and the label drawn off screen (the V tests) | `swiftc` | about 10 s |
+| `scripts/hud-unit` | the rules as plain functions (the U tests) and the ring and its words drawn off screen (the V tests) | `swiftc` | about 10 s |
 | `scripts/hud-acting-check` | the real HUD on a scratch state folder, made to act: what its own objects say (the W assertions) and what its own windows show (the R assertions) | a logged-in macOS session; for R, Screen Recording allowed for the terminal | about 40 s, of which a second status bar and the screen border show for about 20 s |
 | `scripts/hud-acting-check --no-screen` | the same without R | a logged-in macOS session | about 35 s |
 
 While editing the acting UI run `scripts/hud-unit`, then `scripts/hud-acting-check`. Before a commit run `scripts/check --screen`, which runs both with everything else. CI (the job `hud`) runs `scripts/hud-unit`, type-checks the acting check's sources and runs `scripts/hud-acting-check --no-screen` as its last step; when that step fails, the next one prints the `acting.log` of the kept folder.
 
 - **Where a rule goes.** A rule (when something shows, a number, a colour, a width) is a plain function in `hud/ActingRules.swift` or `hud/BorderGlow.swift`, which import Foundation only, with a test in `hud-tests/unit/` that is named by what the user sees and compares with hard-coded values. The views ask the functions and hold no rule of their own.
-- **A render test** (V) draws `ActingLabel` off screen at scale 2 with a clock the test sets (`hud-tests/unit/ActingLabelRenderTests.swift`): make the label, set its clock, draw, and compare the five zones of the text. Glyph edges differ between macOS versions; zones and counts do not.
+- **A render test** (V) draws `StateRing` or `RingWords` off screen at scale 2 with a clock the test sets (`hud-tests/unit/StateRingRenderTests.swift`): make the view, set its clock, draw, and compare pixels at named places (the stop's centre, points on the arc's circle, the plate's ends) or counts of pixels. Glyph edges differ between macOS versions; such places and counts do not.
 - **The acting check holds the HUD's clock and its voice.** `hud-tests/acting/main.swift` starts the real HUD with `startHUD()`, replaces `actingClock` and `speak`, and drives the HUD through the files a session writes. A fade or a rhythm is never timed on the real clock: the check moves its clock by an exact amount, the HUD's own fast timer takes the step, the view's own draw path draws it, and the result is compared exactly. A new assertion about time follows that pattern; on the real clock assert only that a state is reached (`reach`).
 - **It cannot touch the HUD the user is watching.** Its state folder is a scratch one made for that run (the program refuses any other), it registers no system-wide shortcut, it says nothing to VoiceOver, and the script becomes the program, so ending the script's process ends the scratch HUD.
 
@@ -88,7 +88,7 @@ A line reads `  ✓ <id> <name>` (passed), `  ✗ <id> <name>: <found>, expected
 | Id | What | When it fails or is not checked |
 | --- | --- | --- |
 | U | the plain functions | a rule or its number changed: change the function and its test together, on purpose, or put the constant back |
-| V | the label as drawn off screen | the drawing no longer follows the rules |
+| V | the ring and its words as drawn off screen, and what they tell assistive tools and the pointer | the drawing no longer follows the rules |
 | S1 | `swiftc` is installed (printed only when it fails) | `xcode-select --install` |
 | S2 | the check builds (printed only when it fails) | the compiler's errors follow the line |
 | S3 | the state folder is the one the script made for this run, no HUD lives in it, and its settings keep the scratch HUD off the keyboard | run the script, never the program inside a kept folder |
@@ -97,6 +97,8 @@ A line reads `  ✓ <id> <name>` (passed), `  ✗ <id> <name>: <found>, expected
 | R | captures of the HUD's own windows, by window number | open the PNGs in the kept folder |
 | N0 | not checked: no screen session (as over ssh) | run it in a logged-in macOS session |
 | N1 | not checked: the window server gives the check's process no captures | allow Screen Recording for the terminal (System Settings, Privacy & Security, Screen & System Audio Recording), and run it again. A capture was also refused once for a moment and allowed a minute later: run it again before changing a setting. What a locked screen gives was not tried: a capture that fails while the permission stands is a failed R0, not N1 |
+
+U1 to U7, V1 to V4 and V8 checked the dots and the band of light of the acting label (`Claude using Mac`); they went with the label on 2026-12-01. The state ring's arc and words have U30 to U33 and V9 to V17.
 
 A run that fails after its build, or is not checked, keeps its scratch folder and prints `hud-acting-check: kept <path>` on the line before the counts: the captures, `acting.log` (what the HUD wrote to standard error, Auto Layout complaints included) and `build.log`. A build that fails (S2) prints the compiler's errors instead and leaves no folder. `--keep` keeps the folder after a pass too. The display settings (Reduce motion, Reduce transparency, Increase contrast) do not stop the check: it reads them first and expects the form each selects.
 
@@ -122,7 +124,9 @@ A run that fails after its build, or is not checked, keeps its scratch folder an
 - To look at a scratch surface, capture its window, never a region of the screen: `screencapture -x -o -l <window number>` (a test-only file writes the surfaces' `windowNumber` to a state file). A region shows whatever is there now, and that was the user's chat app twice: they had brought their window over the scratch panel, and later moved to another desktop. The effects layer captured by its window is the effect on a clear background.
 - A scratch HUD is driven without the pointer: a test-only file evaluates script in the web views (`document.querySelector('#rd-go').click()`), calls `hud.answerAsk("ok")`, and logs every sound and effect. A scratch `settings.json` with a low `feedback.volume` and `mirror.visible` 0 keeps it quiet and small.
 - A shadow set on the layer of a view (`layer.shadowOpacity`) is not drawn: AppKit owns that layer and takes the shadow from the view (`view.shadow = NSShadow()`); the layer's `shadowOpacity` can then be animated. Found when the glow of the main answer never showed.
-- The stop button and Control-Option-Command-Period abort the agent's own turn: press them only on a scratch HUD.
+- The ring while it is the stop, and Control-Option-Command-Period, abort the agent's own turn: press them only on a scratch HUD.
+- A borderless `NSButton` has alignment insets of 3.75 points above and below: constraints size that alignment rectangle, so a button asked to be 26 points high was 33.5, and its plate a tall pill. The bar's buttons drop the insets (`IconButton.platelessAtRest`); a button is never shorter than its symbol's image (18 points for a 15-point symbol).
+- A translucent shape drawn as smoothed pieces shows seams: each piece covers half of the pixels on a shared edge, and two half-covered translucent pixels make a darker spoke. Claude's arc smooths the band's edges with a clip and fills its wedges unsmoothed (`StateRing.drawArc`).
 - A keyboard shortcut reaches the HUD only as a Carbon hot key (`HotKey`), and a registered hot key is taken from every other app, the live HUD included: the stop shortcut pressed for a scratch HUD stops the live one too. Register one only while it means something (Command-C: `HUD.updateCopyHotKey`), and test it on a scratch HUD with a posted key event (`CGEvent`, `.cghidEventTap`) after a test-only file confirmed that it is registered: an unregistered key would land in the user's app.
 - A posted key event for a function key triggers a hot key only with the function flag among its flags (`.maskSecondaryFn`), as a real keyboard sends it. F13 to F20 with Control-Option-Command make test shortcuts no app uses: give the scratch HUD one in its `settings.json` (`hud.toggleKey` = modifiers × 1000 + key code).
 - A shortcut of modifier keys alone (`ModifierChord`) is tried by posting flags-changed events to the scratch HUD's own process (`CGEvent.postToPid`, the event's type set to `.flagsChanged` and its flags to the raw value with the left/right bits, such as `0x180150` for right Option with right Command): they reach its local monitor and leave the user's keyboard alone. Posted system-wide (the only way to try the global monitor) they hold those modifiers for every app for that moment, and the user's next key becomes a shortcut: post all four changes within a few milliseconds, and only after `CGEventSource.secondsSinceLastEventType` says the keyboard is idle and `flagsState` that no modifier is down.

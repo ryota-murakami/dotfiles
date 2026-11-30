@@ -1,7 +1,6 @@
 // Status bar of the HUD: building, placing and resizing it, click-through, colours and the change
-// effect; the trailing slot with the acting label, the stop button and the state badge, and who has
-// the Mac (applyActivity). Methods of the HUD class; its stored views and the timers that call these
-// are in HUD.swift.
+// effect; the state ring at the bar's end with its words, and who has the Mac (applyActivity).
+// Methods of the HUD class; its stored views and the timers that call these are in HUD.swift.
 import AppKit
 import QuartzCore
 
@@ -115,8 +114,8 @@ extension HUD {
     /// The display notch of the bar's screen, in screen points; nil on a display without one.
     ///
     /// Why it exists: two things on the bar must stay out from under the camera housing, the status
-    /// text and the acting label's plate, and each asks where the notch is. Called by
-    /// {@link HUD.notchHole} and {@link HUD.updateActingLabelVisibility} on every refresh tick.
+    /// text and the ring's words, and each asks where the notch is. Called by {@link HUD.notchHole}
+    /// on every refresh tick and by {@link HUD.updateRingWords} on the fast timer.
     func notchRect() -> NSRect? {
         guard let screen = panel.screen, screen.safeAreaInsets.top > 0,
               let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else { return nil }
@@ -167,7 +166,7 @@ extension HUD {
         grip.addSubview(gripLabel)
         grip.toolTip = "ドラッグでバーを移動"
         resizeHandle.toolTip = "ドラッグでバーの幅を変更"
-        // A hairline keeps the stop button visually apart from the everyday controls
+        // A hairline keeps the ring, the stop while the agent acts, apart from the everyday controls
         divider.wantsLayer = true
         divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.35).cgColor
 
@@ -181,26 +180,37 @@ extension HUD {
         askButton.activeTint = .systemOrange
         askButton.activeFill = NSColor.systemOrange.withAlphaComponent(0.35)
         askButton.isHidden = true
+        // Without a plate at rest: the bar's end is four symbols, and a plate shows under the pointer
+        for button in [askButton, explainButton, mirrorButton, settingsButton] { button.platelessAtRest = true }
         statusIcon.imageScaling = .scaleNone
-        // The acting label reads the HUD's clock and follows its settings; it shows only while the agent has the Mac
-        actingLabel.now = { [unowned self] in self.actingClock() }
-        actingLabel.isHidden = true
-        applyActingLabelLook()
-        for v in [grip, statusIcon, label, askButton, explainButton, mirrorButton, settingsButton, divider, actingLabel, stopButton, stateBadge, resizeHandle] as [NSView] {
+        // The ring and its words read the HUD's clock and follow its settings; a click on the ring
+        // stops the agent while it acts and clears the stop while stopped
+        ring.now = { [unowned self] in self.actingClock() }
+        ring.onPress = { [unowned self] in self.toggleStop() }
+        ringWords.now = { [unowned self] in self.actingClock() }
+        applyRingLook()
+        // The words come after the buttons, so they grow over them
+        for v in [grip, statusIcon, label, askButton, explainButton, mirrorButton, settingsButton, divider, ring, ringWords, resizeHandle] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             box.addSubview(v)
         }
-        // The trailing slot keeps one width in every state, so the divider and the buttons left of it
-        // never move when the state changes ({@link TrailingSlot}; layoutBarForHeight sets the width):
+        // The end of the bar has one width in every state, so the status line and the buttons never
+        // move when the state changes ({@link BarEnd}; layoutBarForHeight sets the heights):
         //
-        //             |<------------------ slot: 241 ------------------>|
-        // acting:    … [settings] | [ Claude using Mac... ] 8 [■ 停止   ]
-        // stopped:   … [settings] |          153 empty        [↩ 解除   ]
-        // otherwise: … [settings] |     109 empty     [⏸ 待機中         ]
-        //                         ^ the divider does not move
-        box.addLayoutGuide(trailingSlot)
-        let slot = trailingSlot.widthAnchor.constraint(equalToConstant: StateBadge.width)
-        slotWidth = slot
+        //                     |<-------------------- 141 -------------------->|
+        // acting:    status … [book] [chat] [sliders] | (■ with Claude's arc) ⇔
+        // stopped:   status … [book] [chat] [sliders] | (↩)                   ⇔
+        // otherwise: status … [book] [chat] [sliders] | (⏸ / 🔨 / ⚙)          ⇔
+        //             [ Claude が Mac を操作中 ] grows out of the ring for 5 s after a change, over the buttons
+        let buttonWidth = CGFloat(BarEnd.buttonWidth), buttonGap = CGFloat(BarEnd.buttonGap), dividerMargin = CGFloat(BarEnd.dividerMargin)
+        let ringWidth = ring.widthAnchor.constraint(equalToConstant: CGFloat(BarEnd.ring))
+        let ringHeight = ring.heightAnchor.constraint(equalToConstant: CGFloat(BarEnd.ring))
+        ringSize = [ringWidth, ringHeight]
+        let wordsHeight = ringWords.heightAnchor.constraint(equalToConstant: CGFloat(BarEnd.buttonWidth))
+        ringWordsHeight = wordsHeight
+        // The plate is as wide as its words: it hugs them
+        ringWords.setContentHuggingPriority(.required, for: .horizontal)
+        ringWords.setContentCompressionResistancePriority(.required, for: .horizontal)
         // No width and no gap while it is hidden: the status line keeps that room
         let askSlot = askButton.widthAnchor.constraint(equalToConstant: 0)
         let askGap = askButton.trailingAnchor.constraint(equalTo: explainButton.leadingAnchor, constant: 0)
@@ -226,52 +236,40 @@ extension HUD {
             askSlot,
             askGap,
             askButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            askButton.heightAnchor.constraint(equalToConstant: 36),
             label.topAnchor.constraint(equalTo: box.topAnchor),
             label.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            explainButton.trailingAnchor.constraint(equalTo: mirrorButton.leadingAnchor, constant: -6),
+            explainButton.trailingAnchor.constraint(equalTo: mirrorButton.leadingAnchor, constant: -buttonGap),
             explainButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            explainButton.widthAnchor.constraint(equalToConstant: 38),
-            explainButton.heightAnchor.constraint(equalToConstant: 36),
-            mirrorButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -6),
+            explainButton.widthAnchor.constraint(equalToConstant: buttonWidth),
+            mirrorButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -buttonGap),
             mirrorButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            mirrorButton.widthAnchor.constraint(equalToConstant: 38),
-            mirrorButton.heightAnchor.constraint(equalToConstant: 36),
-            settingsButton.trailingAnchor.constraint(equalTo: divider.leadingAnchor, constant: -12),
+            mirrorButton.widthAnchor.constraint(equalToConstant: buttonWidth),
+            settingsButton.trailingAnchor.constraint(equalTo: divider.leadingAnchor, constant: -dividerMargin),
             settingsButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            settingsButton.widthAnchor.constraint(equalToConstant: 38),
-            settingsButton.heightAnchor.constraint(equalToConstant: 36),
-            divider.trailingAnchor.constraint(equalTo: trailingSlot.leadingAnchor, constant: -12),
+            settingsButton.widthAnchor.constraint(equalToConstant: buttonWidth),
+            divider.trailingAnchor.constraint(equalTo: resizeHandle.leadingAnchor, constant: -CGFloat(BarEnd.ringMargin + BarEnd.ring + BarEnd.dividerMargin)),
             divider.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            divider.widthAnchor.constraint(equalToConstant: 1),
-            divider.heightAnchor.constraint(equalToConstant: 26),
-            trailingSlot.trailingAnchor.constraint(equalTo: resizeHandle.leadingAnchor, constant: -6),
-            slot,
-            stopButton.trailingAnchor.constraint(equalTo: trailingSlot.trailingAnchor),
-            stopButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            stopButton.widthAnchor.constraint(equalToConstant: CGFloat(TrailingSlot.stopWidth)),
-            stopButton.heightAnchor.constraint(equalToConstant: 36),
-            // The badge takes the stop button's place at the slot's trailing end
-            stateBadge.trailingAnchor.constraint(equalTo: trailingSlot.trailingAnchor),
-            stateBadge.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            stateBadge.widthAnchor.constraint(equalToConstant: StateBadge.width),
-            stateBadge.heightAnchor.constraint(equalToConstant: 36),
-            // The plate is as high as the stop button and ends a gap before it. It is pinned to the
-            // stop button alone: hidden on a bar too narrow for it, it never constrains the slot
-            actingLabel.trailingAnchor.constraint(equalTo: stopButton.leadingAnchor, constant: -CGFloat(TrailingSlot.gap)),
-            actingLabel.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            actingLabel.widthAnchor.constraint(equalToConstant: ActingLabel.plateWidth),
-            actingLabel.heightAnchor.constraint(equalTo: stopButton.heightAnchor),
+            divider.widthAnchor.constraint(equalToConstant: CGFloat(BarEnd.dividerWidth)),
+            // The ring is centred in a box of the largest ring's width, so a thinner bar's smaller
+            // ring moves nothing left of it
+            ring.centerXAnchor.constraint(equalTo: resizeHandle.leadingAnchor, constant: -CGFloat(BarEnd.ringMargin + BarEnd.ring / 2)),
+            ring.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            ringWidth,
+            ringHeight,
+            // The words end a gap before the largest ring's left edge and are as high as the buttons
+            ringWords.trailingAnchor.constraint(equalTo: resizeHandle.leadingAnchor, constant: -CGFloat(BarEnd.ringMargin + BarEnd.ring + BarEnd.wordsGap)),
+            ringWords.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            wordsHeight,
             resizeHandle.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             resizeHandle.topAnchor.constraint(equalTo: box.topAnchor),
             resizeHandle.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            resizeHandle.widthAnchor.constraint(equalToConstant: 12),
+            resizeHandle.widthAnchor.constraint(equalToConstant: CGFloat(BarEnd.resizeWidth)),
         ])
-        // The controls shrink with a thin bar: their heights are set by layoutBarForHeight()
-        barControlHeights = [askButton, explainButton, mirrorButton, settingsButton, stopButton, stateBadge, divider].map { view in
-            box.constraints.first { $0.firstItem === view && $0.firstAttribute == .height }
-                ?? view.constraints.first { $0.firstAttribute == .height }!
-        }
+        // The controls shrink with a thin bar: layoutBarForHeight() sets these heights, the divider's last.
+        // Kept from where they are made: a button's own constraints hold others with a height too
+        barControlHeights = [askButton, explainButton, mirrorButton, settingsButton].map { $0.heightAnchor.constraint(equalToConstant: buttonWidth) }
+            + [divider.heightAnchor.constraint(equalToConstant: 26)]
+        NSLayoutConstraint.activate(barControlHeights)
         // Edge handles go on last, above everything, as thin strips along the top and the bottom
         for (handle, edge) in [(barTopHandle, box.topAnchor), (barBottomHandle, box.bottomAnchor)] {
             handle.translatesAutoresizingMaskIntoConstraints = false
@@ -299,36 +297,28 @@ extension HUD {
     /// Called whenever the bar's frame is set.
     func layoutBarForHeight() {
         let h = panel.frame.height
-        let controlHeight = min(36, max(14, h - 8))
-        // The controls that carry a line of text (the stop button, the state badge, and the acting
-        // label, which takes the stop button's height) never get under 18 points: a line of 13 point
-        // type is 16 high, and on the thinnest bar a control of 14 cut the feet off its letters
-        let textControlHeight = max(18, controlHeight)
+        let buttonHeight = CGFloat(BarEnd.buttonHeight(barHeight: Double(h)))
         for (index, constraint) in barControlHeights.enumerated() {
-            let view = constraint.firstItem as? NSView
-            // The divider (last) is a hairline 10 points shorter than the buttons
-            constraint.constant = index == barControlHeights.count - 1 ? min(26, max(8, h - 18))
-                : (view === stopButton || view === stateBadge) ? textControlHeight : controlHeight
+            // The divider (last) is a hairline 10 points shorter than the bar's controls of old
+            constraint.constant = index == barControlHeights.count - 1 ? min(26, max(8, h - 18)) : buttonHeight
         }
+        let ringDiameter = CGFloat(BarEnd.ringDiameter(barHeight: Double(h)))
+        for constraint in ringSize { constraint.constant = ringDiameter }
+        ringWordsHeight?.constant = buttonHeight
         // A capsule while the bar is one line high, like the system's own bars; the controls in it
         // are capsules too, so their corners follow the bar's
         let radius = min(h / 2, 22)
         box.layer?.cornerRadius = radius
         barMaterial.maskImage = roundedMask(radius: radius)
-        for control in [askButton, explainButton, mirrorButton, settingsButton, stopButton, stateBadge] as [NSView] {
-            control.layer?.cornerRadius = (control === stopButton || control === stateBadge ? textControlHeight : controlHeight) / 2
+        for control in [askButton, explainButton, mirrorButton, settingsButton] as [NSView] {
+            control.layer?.cornerRadius = buttonHeight / 2
         }
         // Never under 13 points, the system's size for a line of text on the Mac
         label.font = NSFont.systemFont(ofSize: min(17, max(13, (h - 8) * 0.42 + 2)), weight: .bold)
         gripLabel.font = NSFont.systemFont(ofSize: min(22, max(12, h * 0.42)), weight: .bold)
         statusIcon.symbolConfiguration = .init(pointSize: label.font.pointSize, weight: .semibold)
-        // The slot is wide enough for the plate beside the stop button when the bar has the room; on
-        // a narrower bar the label is left out and the slot is the badge's width in every state
-        let plate = Double(ActingLabel.plateWidth)
-        actingLabelFits = TrailingSlot.labelFits(barWidth: Double(panel.frame.width), plateWidth: plate)
-        slotWidth?.constant = CGFloat(TrailingSlot.width(plateWidth: plate, labelFits: actingLabelFits))
-        // At once, not on the next tick: a plate left showing would lie over the buttons of a bar made narrower
-        updateActingLabelVisibility()
+        // At once, not on the next tick: words left out on a bar made narrower would lie past the status line
+        updateRingWords()
     }
 
     /// The bar's tint over its material: as dark as the user chose (opaque while "Reduce
@@ -341,7 +331,7 @@ extension HUD {
     }
 
     /// Tint and outline of the bar. The outline carries no colour: on the bar colour is kept for
-    /// the stop button. With "Increase contrast" it is a full line.
+    /// the stop. With "Increase contrast" it is a full line.
     func applyBarColor() {
         let contrast = DisplayOptions.increaseContrast
         box.layer?.backgroundColor = barColor(stopped: isStopOn()).cgColor
@@ -418,8 +408,8 @@ extension HUD {
     func setAskButton(shown: Bool) {
         guard askButton.isHidden == shown else { return }
         askButton.isHidden = !shown
-        askButtonWidth?.constant = shown ? 38 : 0
-        askButtonGap?.constant = shown ? -6 : 0
+        askButtonWidth?.constant = shown ? CGFloat(BarEnd.buttonWidth) : 0
+        askButtonGap?.constant = shown ? -CGFloat(BarEnd.buttonGap) : 0
         if !shown {
             askButton.isActive = false
             askButton.badgeColor = nil
@@ -429,17 +419,17 @@ extension HUD {
     /// True when the bar takes the pointer at a point on screen: over a control or a handle.
     ///
     /// Why it exists: the bar lets every click through to the app underneath except over its
-    /// controls, and what counts as "over a control" is this one rule. The state badge and the
-    /// acting label's plate are labels and are not in it. Called by {@link HUD.updateClickThrough}
-    /// on the fast timer with the pointer's place; the acting check asks it at the plate's centre
-    /// and at the stop button's.
+    /// controls, and what counts as "over a control" is this one rule. The ring is in it only while
+    /// a click on it does something (stop, clear the stop); the ring's words are never in it. Called
+    /// by {@link HUD.updateClickThrough} on the fast timer with the pointer's place; the acting check
+    /// asks it at the ring's centre and beside the words.
     ///
     /// @param point - A point in screen coordinates.
     /// @returns True over a button that shows, the grip, the resize handle or a height handle.
     func barTakesPointer(at point: NSPoint) -> Bool {
-        // The stop button takes the pointer only while it shows; the state badge and the acting label let clicks through
+        // The ring takes the pointer only while it stops or clears; showing a state, it lets clicks through
         let controls: [NSView] = [explainButton, mirrorButton, settingsButton, resizeHandle, grip]
-            + (stopButton.isHidden ? [] : [stopButton]) + (askButton.isHidden ? [] : [askButton])
+            + (ring.takesClicks ? [ring] : []) + (askButton.isHidden ? [] : [askButton])
         var hot = controls.map { screenRect(of: $0).insetBy(dx: -4, dy: -4) }
         // The height handles are thin on purpose: only a few points along each edge take the pointer
         hot += [barTopHandle, barBottomHandle].map { screenRect(of: $0).insetBy(dx: 0, dy: -2) }
@@ -455,7 +445,8 @@ extension HUD {
         explainButton.isHovered = screenRect(of: explainButton).contains(mouse)
         mirrorButton.isHovered = screenRect(of: mirrorButton).contains(mouse)
         settingsButton.isHovered = screenRect(of: settingsButton).contains(mouse)
-        stopButton.isHovered = !stopButton.isHidden && screenRect(of: stopButton).contains(mouse)
+        // Over the ring in any state: its words come out while the pointer rests on it
+        ring.isHovered = screenRect(of: ring).contains(mouse)
         let dragging = NSEvent.pressedMouseButtons & 1 == 1 && !panel.ignoresMouseEvents
         panel.ignoresMouseEvents = !(barTakesPointer(at: mouse) || dragging)
         // The bar ignores the pointer until it rests on a control, so a tracking area misses a pointer
@@ -473,7 +464,7 @@ extension HUD {
     }
 
     /// What the session is doing right now, held steady: between two performed steps the agent often
-    /// reads or checks something for a second or two, and a stop button and a screen border that
+    /// reads or checks something for a second or two, and a stop and a screen border that
     /// blink off and on would say "you may use the Mac" when the next key press is a moment away.
     /// So "acting" lasts a few seconds past its last sign, unless the agent has started to wait.
     ///
@@ -509,7 +500,7 @@ extension HUD {
         }
         // The turn has ended: the agent waits for the user, or for something it started in the background
         if !busy { return .waiting }
-        // Keys, clicks and window moves outrank everything: this is when a stop button is needed
+        // Keys, clicks and window moves outrank everything: this is when the stop is needed
         if since(action) { return .performing }
         let toolClass = ((try? String(contentsOfFile: toolClassPath, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if toolClass == "skill" { return .skill }
@@ -517,63 +508,78 @@ extension HUD {
         return since(narration) ? .performing : .other
     }
 
-    /// Show who has the Mac: the border and the acting label while the agent has it, the stop button
-    /// while the walkthrough acts (or was stopped), the state badge otherwise; and say a change of
-    /// hands to VoiceOver.
+    /// Show who has the Mac: the border and Claude's arc around the stop while the agent has it,
+    /// the ring as the stop while the walkthrough acts (or as the clear while stopped), the state's
+    /// symbol otherwise; bring the ring's words out after a change; and say a change of hands to VoiceOver.
     ///
-    /// Called by {@link HUD.refresh} on every tick. The border and the label are worked out again
-    /// each time, because the mode, the bar's width and the notch change what shows while the state
-    /// stays the same; only the stop button and the badge follow the state alone.
+    /// Called by {@link HUD.refresh} on every tick. The border and the ring are worked out again
+    /// each time, because the mode (the user typing) changes what shows while the state stays the same.
     ///
     /// @param activity - The session's state ({@link HUD.currentActivity}).
     /// @param modeLine - The status line of a mode that changed in this refresh (stopped, typing,
     ///   running again); nil when the mode did not change.
     func applyActivity(_ activity: Activity, modeLine: String?) {
+        let first = lastActivity == nil
         let changed = activity != lastActivity
         lastActivity = activity
         // Every tick: a screen that was connected or rearranged gets its border too
         updatePerformingBorder()
-        updateActingLabelVisibility()
         // One line for VoiceOver per refresh: a change of hands, a changed mode's own line, or both
         let handoff = ActingRule.handoff(performing: activity == .performing, typing: lastMode == "typing")
         if let line = ActingRule.spokenLine(before: lastHandoff, after: handoff, modeLine: modeLine) { announce(line) }
         lastHandoff = handoff
-        guard changed else { return }
-        let button = activity == .performing || activity == .stopped
-        stopButton.isHidden = !button
-        stateBadge.isHidden = button
-        if !button { stateBadge.show(activity) }
+        // The arc is the sign that the agent has the Mac: it leaves while the user types, the stop stays
+        ring.look = activity == .performing ? .acting(arc: handoff) : activity == .stopped ? .stopped : .state(activity)
+        // A change of state brings the words out, but not the first state after launch: nothing changed
+        if changed, !first { ringWordsShownAt = actingClock() }
+        updateRingWords()
     }
 
-    /// Show the acting label's plate while the agent has the Mac and the plate has room in a place
-    /// that can be read; hide it otherwise.
+    /// Bring the ring's words out while they are wanted and have room in a place that can be read,
+    /// and fold them back otherwise; give them the state's words and, under the pointer, what a click does.
     ///
-    /// Called by {@link HUD.applyActivity} on every refresh tick and by {@link HUD.layoutBarForHeight}
-    /// when the bar's frame changes. {@link ActingRule.showsLabel} decides.
-    func updateActingLabelVisibility() {
-        let plate = screenRect(of: actingLabel)
+    /// Called by {@link HUD.applyActivity} on every refresh tick, by {@link HUD.updateRing} on the
+    /// fast timer (the pointer and the clock move between two refreshes) and by
+    /// {@link HUD.layoutBarForHeight} when the bar's frame changes. {@link ActingRule.showsWords} decides.
+    func updateRingWords() {
+        guard let activity = lastActivity else { return }
+        ringWords.words = RingLook.words(activity)
+        ringWords.hoverWords = ring.isHovered ? RingLook.hoverWords(activity) : nil
+        // The plate's width follows its words: lay it out before asking where it lies
+        box.layoutSubtreeIfNeeded()
+        let plate = screenRect(of: ringWords)
         let underNotch = notchRect().map { ActingRule.underNotch(plate: plate, notch: $0, margin: ActingRule.notchMargin) } ?? false
-        let shows = ActingRule.showsLabel(performing: lastActivity == .performing, typing: lastMode == "typing",
-                                          fits: actingLabelFits, underNotch: underNotch)
-        // Set only on a change: the label's light starts over each time it appears
-        if actingLabel.isHidden == shows { actingLabel.isHidden = !shows }
+        let fits = BarEnd.wordsFit(wordsMinX: Double(ringWords.frame.minX), statusMinX: Double(label.frame.minX))
+        let shows = ActingRule.showsWords(sinceChange: ringWordsShownAt.map { actingClock() - $0 }, hovered: ring.isHovered,
+                                          performing: activity == .performing, typing: lastMode == "typing", fits: fits, underNotch: underNotch)
+        ringWords.setWanted(shows)
     }
 
-    /// Ask the acting label for its next frame. Called by the fast timer.
-    func updateActingLabel() {
+    /// Bring the ring's words out again for {@link RingTiming.wordsShown} seconds, as a change of state does.
+    func showRingWords() {
+        ringWordsShownAt = actingClock()
+        updateRingWords()
+    }
+
+    /// Ask the ring and its words for their next frame. Called by the fast timer.
+    func updateRing() {
         // Hidden with the HUD's shortcut: nothing is drawn again while nobody can see it
         guard !hudHidden else { return }
-        actingLabel.advance()
+        updateRingWords()
+        ring.advance()
+        ringWords.advance()
     }
 
-    /// Give the acting label its form: whether its light and dots run (the setting `bar.shimmer`,
-    /// "Reduce motion"), and "Increase contrast".
+    /// Give the ring and its words their form: whether the arc turns (the setting `bar.shimmer`,
+    /// "Reduce motion"), whether the words grow or show at once ("Reduce motion"), and "Increase contrast".
     ///
     /// Called when the bar is built, when the setting changes ({@link HUD.applySetting}) and when a
     /// display setting changes ({@link HUD.applyDisplayOptions}).
-    func applyActingLabelLook() {
-        actingLabel.animates = ActingTiming.animates(settingOn: settings.isOn("bar.shimmer"), reduceMotion: DisplayOptions.reduceMotion)
-        actingLabel.increaseContrast = DisplayOptions.increaseContrast
+    func applyRingLook() {
+        ring.spins = RingTiming.spins(settingOn: settings.isOn("bar.shimmer"), reduceMotion: DisplayOptions.reduceMotion)
+        ring.increaseContrast = DisplayOptions.increaseContrast
+        ringWords.animates = !DisplayOptions.reduceMotion
+        ringWords.increaseContrast = DisplayOptions.increaseContrast
     }
 
     /// The chat button: bring the mirror here when it is open on another desktop, otherwise show or hide it.

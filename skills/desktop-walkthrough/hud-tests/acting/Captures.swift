@@ -10,9 +10,9 @@ private let pixelTests: [(id: String, name: String)] = [
     ("R1", "on screen the border is an opaque blue line at the screen's edge"),
     ("R2", "on screen the border's glow is there 10 points in and gone 70 points in (no glow with Reduce transparency or Increase contrast)"),
     ("R3", "on screen the border's corner is rounded: nothing is drawn in the screen's own corner"),
-    ("R4", "on screen the plate is opaque and dark, 145 points wide, and ends 8 points before the red stop button"),
-    ("R6", "on screen the live label follows the clock: the band in the middle at 0.6 seconds, nothing lit at 1.7 seconds"),
-    ("R5", "on screen the bar at rest holds no plate and no stop button"),
+    ("R4", "on screen the ring is the red stop with Claude's orange arc, and its words lie on an opaque dark plate that ends 6 points before it"),
+    ("R6", "on screen Claude's arc follows the clock: behind its head on the left with the head at the top, on the right half a turn later (still with Reduce motion)"),
+    ("R5", "on screen the bar at rest holds no red and no orange in the ring, and the words have folded away"),
 ]
 
 extension ActingCheck {
@@ -85,52 +85,48 @@ extension ActingCheck {
         report.record(pixelTests[2].id, pixelTests[2].name, r2)
         report.record(pixelTests[3].id, pixelTests[3].name, r3)
 
-        // R4 and R6. Arrange: the clock at a moment with the band in the middle of the label
+        // R4 and R6. Arrange: the words all the way out, and the clock at a moment with the arc's head at the top
         var r4 = Expectation(), r6 = Expectation()
-        let lit = showLabel(atPhase: 0.6)
-        let plate = pixelRect(of: hud.actingLabel), stop = pixelRect(of: hud.stopButton)
-        if let lit {
-            let scale = lit.scale, picture = lit.picture
-            let middle = Int((plate.minY + plate.maxY) / 2)
+        hud.showRingWords()
+        clock.now += RingTiming.reveal
+        reach(within: 1) { self.hud.ringWords.drawn?.progress == 1 }
+        let top = showRing(arcAt: 0, as: "bar-arc-top")
+        let ring = pixelRect(of: hud.ring), words = pixelRect(of: hud.ringWords)
+        if let top {
+            let picture = top.picture, scale = top.scale
+            let middle = Int((words.minY + words.maxY) / 2)
             func isPlate(_ x: Double) -> Bool {
                 let colour = picture.colour(Int(x), middle)
                 return colour.alpha == 255 && abs(colour.red - 25) <= 12 && abs(colour.green - 31) <= 12 && abs(colour.blue - 47) <= 12
             }
-            // Assert: the plate where the layout puts it, and nothing of its colour around it
-            r4.near(Double(hud.actingLabel.frame.width), 145, within: 2, "plate width in the layout")
-            r4.near(Double(hud.stopButton.frame.minX - hud.actingLabel.frame.maxX), 8, within: 2, "gap between the plate and the stop button in the layout")
-            r4.isTrue(isPlate(plate.minX + 4 * scale), found: "4 pt inside the plate's left end: \(picture.colour(Int(plate.minX + 4 * scale), middle))",
+            // Assert: the words' plate where the layout puts it, and nothing of its colour beside it
+            r4.near(Double(hud.ring.frame.minX - hud.ringWords.frame.maxX), 6, within: 0.5, "gap between the words and the ring in the layout")
+            r4.isTrue(isPlate(words.minX + 4 * scale), found: "4 pt inside the words' left end: \(picture.colour(Int(words.minX + 4 * scale), middle))",
                       expected: "opaque and within 12 per channel of 25, 31, 47")
-            r4.isTrue(isPlate(plate.maxX - 4 * scale), found: "4 pt inside the plate's right end: \(picture.colour(Int(plate.maxX - 4 * scale), middle))",
+            r4.isTrue(isPlate(words.maxX - 4 * scale), found: "4 pt inside the words' right end: \(picture.colour(Int(words.maxX - 4 * scale), middle))",
                       expected: "opaque and within 12 per channel of 25, 31, 47")
-            r4.isTrue(!isPlate(plate.minX - 3 * scale), found: "3 pt left of the plate: the plate's colour", expected: "the bar, not the plate")
-            r4.isTrue(!isPlate(plate.maxX + 4 * scale), found: "in the gap right of the plate: the plate's colour", expected: "the bar, not the plate")
-            let button = picture.colour(Int(stop.minX + 8 * scale), middle)
-            r4.isTrue(button.red >= 150 && button.green <= 110 && button.blue <= 110, found: "8 pt inside the stop button: \(button)", expected: "red")
-            // Assert: the band where the clock puts it
-            let fifths = zones(of: picture, plate: plate, scale: scale)
-            if increaseContrast {
-                r6.isTrue(fifths.allSatisfy { $0 >= 235 }, found: "brightness of the five fifths with Increase contrast: \(fifths)", expected: "235 or more each (white letters)")
-            } else if reduceMotion {
-                r6.isTrue(fifths.allSatisfy { $0 <= 195 }, found: "brightness of the five fifths with Reduce motion: \(fifths)", expected: "195 or less each")
-            } else {
-                r6.isTrue(fifths[2] >= 235 && fifths[0] <= 195 && fifths[4] <= 195, found: "brightness of the five fifths at 0.6 s: \(fifths)",
-                          expected: "235 or more in the middle, 195 or less in the first and the last")
-            }
+            r4.isTrue(!isPlate(words.minX - 3 * scale), found: "3 pt left of the words: the plate's colour", expected: "the bar, not the plate")
+            // Assert: the stop's red 7 pt right of the ring's centre, and the arc behind its head
+            let centreX = (ring.minX + ring.maxX) / 2, centreY = (ring.minY + ring.maxY) / 2
+            let core = picture.colour(Int(centreX + 7 * scale), Int(centreY))
+            r4.isTrue(core.red >= 200 && core.green <= 110 && core.blue <= 110, found: "7 pt right of the ring's centre: \(core)", expected: "the stop's red")
+            let left = arcPixel(picture, ring: ring, scale: scale, degrees: 270), right = arcPixel(picture, ring: ring, scale: scale, degrees: 90)
+            r4.isTrue(isOrange(left), found: "on the arc's circle at the left: \(left)", expected: "Claude's orange")
+            r6.isTrue(isOrange(left) && !isOrange(right), found: "head at the top: left \(left), right \(right)", expected: "orange on the left, none on the right")
         } else {
             r4.isTrue(false, found: "no capture of the bar's window", expected: "a picture of the bar")
             r6.isTrue(false, found: "no capture of the bar's window", expected: "a picture of the bar")
         }
-        // Act: a moment between two passes. With Increase contrast the letters are white at every
-        // moment, and the frame above has said so
-        if !increaseContrast {
-            if let resting = showLabel(atPhase: 1.7) {
-                let fifths = zones(of: resting.picture, plate: plate, scale: resting.scale)
+        // Act: half a turn later. With Reduce motion the arc stands at the top, and the frame above has said so
+        if !reduceMotion {
+            if let bottom = showRing(arcAt: 180, as: "bar-arc-bottom") {
+                let left = arcPixel(bottom.picture, ring: ring, scale: bottom.scale, degrees: 270)
+                let right = arcPixel(bottom.picture, ring: ring, scale: bottom.scale, degrees: 90)
                 // Assert
-                r6.isTrue(fifths.allSatisfy { $0 <= 195 }, found: "brightness of the five fifths at 1.7 s: \(fifths)", expected: "195 or less each")
+                r6.isTrue(isOrange(right) && !isOrange(left), found: "head at the bottom: right \(right), left \(left)", expected: "orange on the right, none on the left")
             } else {
                 // A capture that did not come back is a failure, never a frame that passed unseen
-                r6.isTrue(false, found: "no capture of the bar's window at 1.7 s", expected: "a picture of the bar between two passes")
+                r6.isTrue(false, found: "no capture of the bar's window half a turn later", expected: "a picture of the bar")
             }
         }
         report.record(pixelTests[4].id, pixelTests[4].name, r4)
@@ -138,23 +134,31 @@ extension ActingCheck {
         return nil
     }
 
-    /// R5, after the agent gave the Mac back.
+    /// R5, after the agent gave the Mac back and the words had their five seconds.
     func waitingPixels() {
         guard capturesAllowed else { return }
-        // Arrange: where the plate and the stop button were
+        // Arrange: the words fold away, and the ring shows the waiting symbol
         var r5 = Expectation()
-        let plate = pixelRect(of: hud.actingLabel), stop = pixelRect(of: hud.stopButton)
+        clock.now += RingTiming.wordsShown
+        reach(within: 1) { !self.hud.ringWords.wanted }
+        // They fold on the check's clock too, in 0.3 s (at once with Reduce motion)
+        clock.now += RingTiming.reveal
+        reach(within: 1) { self.hud.ringWords.isHidden }
+        let ring = pixelRect(of: hud.ring), words = pixelRect(of: hud.ringWords)
         spin(0.3)
         // Act
         if let picture = capture(hud.panel, as: "bar-waiting") {
             let scale = Double(picture.width) / Double(max(1, hud.panel.frame.width))
-            let middle = Int((plate.minY + plate.maxY) / 2)
+            let middle = Int((words.minY + words.maxY) / 2)
             // Assert
-            let wasPlate = picture.colour(Int(plate.minX + 4 * scale), middle)
-            r5.isTrue(!(wasPlate.alpha == 255 && abs(wasPlate.red - 25) <= 12 && abs(wasPlate.green - 31) <= 12 && abs(wasPlate.blue - 47) <= 12),
-                      found: "where the plate was: \(wasPlate)", expected: "the bar, not the plate's colour")
-            let wasButton = picture.colour(Int(stop.minX + 8 * scale), middle)
-            r5.isTrue(!(wasButton.red >= 150 && wasButton.green <= 110 && wasButton.blue <= 110), found: "where the stop button was: \(wasButton)", expected: "no red")
+            let wereWords = picture.colour(Int(words.maxX - 4 * scale), middle)
+            r5.isTrue(!(wereWords.alpha == 255 && abs(wereWords.red - 25) <= 12 && abs(wereWords.green - 31) <= 12 && abs(wereWords.blue - 47) <= 12),
+                      found: "where the words were: \(wereWords)", expected: "the bar, not the plate's colour")
+            var warm = 0
+            for y in Int(ring.minY)..<Int(ring.maxY) {
+                for x in Int(ring.minX)..<Int(ring.maxX) where isWarm(picture.colour(x, y)) { warm += 1 }
+            }
+            r5.equal(warm, 0, "red or orange pixels in the ring")
         } else {
             r5.isTrue(false, found: "no capture of the bar's window", expected: "a picture of the bar")
         }
@@ -191,37 +195,34 @@ extension ActingCheck {
         return (Double(rect.minX) * scale, Double(rect.maxX) * scale, Double(rect.minY) * scale, Double(rect.maxY) * scale)
     }
 
-    /// Set the clock to the next moment at which the label is `phase` seconds into its period, wait
-    /// until the live view has drawn that frame, and capture the bar.
-    private func showLabel(atPhase phase: Double) -> (picture: PixelGrid, scale: Double)? {
-        let appeared = hud.actingLabel.shownAt
-        // The clock never goes back: the same phase, one or more periods later
-        let periods = max(0, ((clock.now - appeared - phase) / ActingTiming.period).rounded(.up))
-        clock.now = appeared + phase + periods * ActingTiming.period
-        let elapsed = clock.now - appeared
-        let dots = hud.actingLabel.animates ? ActingTiming.dotCount(elapsed: elapsed) : ActingTiming.dotLimit
-        let centre = hud.actingLabel.animates ? ActingTiming.bandCentre(elapsed: elapsed) : nil
-        reach(within: 1) { self.labelDrew(dots: dots, centre: centre) }
+    /// Set the clock to the next moment at which the arc's head is at `degrees`, wait until the live
+    /// view has drawn that frame, and capture the bar.
+    private func showRing(arcAt degrees: Double, as name: String) -> (picture: PixelGrid, scale: Double)? {
+        clock.now = nextMoment(arcAt: degrees)
+        let angle = hud.ring.spins ? degrees : 0
+        reach(within: 1) { self.ringDrew(angle: angle) }
         // The window server shows the new frame a moment after it was drawn
         spin(0.3)
-        guard let picture = capture(hud.panel, as: "bar-\(phase)") else { return nil }
+        guard let picture = capture(hud.panel, as: name) else { return nil }
         return (picture, Double(picture.width) / Double(max(1, hud.panel.frame.width)))
     }
 
-    /// Brightness of the five fifths of the label's text in a capture of the bar: the largest
-    /// channel of any pixel of each fifth, within the plate's rows.
-    private func zones(of picture: PixelGrid, plate: (minX: Double, maxX: Double, minY: Double, maxY: Double), scale: Double) -> [Int] {
-        let first = plate.minX + TrailingSlot.plateInset * scale
-        let width = ActingLabel.textWidth * scale
-        return (0..<5).map { index in
-            var brightest = 0
-            for x in Int(first + width * Double(index) / 5)..<Int(first + width * Double(index + 1) / 5) {
-                for y in Int(plate.minY) + 2..<Int(plate.maxY) - 2 {
-                    let pixel = picture.pixel(x, y)
-                    brightest = max(brightest, Int(max(pixel.red, max(pixel.green, pixel.blue))))
-                }
-            }
-            return brightest
-        }
+    /// The pixel in the middle of Claude's arc at an angle, in degrees clockwise from the top, in a
+    /// capture of the bar: 12.625 points from the ring's centre (the arc is its outer 2.75 points).
+    private func arcPixel(_ picture: PixelGrid, ring: (minX: Double, maxX: Double, minY: Double, maxY: Double), scale: Double,
+                          degrees: Double) -> (red: Int, green: Int, blue: Int, alpha: Int) {
+        let radians = degrees * .pi / 180, radius = 12.625 * scale
+        let x = (ring.minX + ring.maxX) / 2 + radius * sin(radians), y = (ring.minY + ring.maxY) / 2 - radius * cos(radians)
+        return picture.colour(Int(x.rounded()), Int(y.rounded()))
+    }
+
+    /// True for a pixel of Claude's arc over the bar: red well above blue, and green above the stop's red.
+    private func isOrange(_ pixel: (red: Int, green: Int, blue: Int, alpha: Int)) -> Bool {
+        pixel.red >= 150 && pixel.green >= 80 && pixel.red - pixel.blue >= 60
+    }
+
+    /// True for a pixel of the stop's red or of the arc's orange.
+    private func isWarm(_ pixel: (red: Int, green: Int, blue: Int, alpha: Int)) -> Bool {
+        pixel.red >= 150 && pixel.red - pixel.blue >= 60
     }
 }

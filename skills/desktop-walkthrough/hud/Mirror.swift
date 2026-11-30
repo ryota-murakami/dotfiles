@@ -211,7 +211,7 @@ extension HUD {
         mirrorPage.webView.isHidden = true
         mirrorPage.onSubmit = { [weak self] text in self?.submitPrompt(text) }
         mirrorPage.onInterrupt = { [weak self] in
-            // Esc in the terminal stops the running turn: here it is the stop button
+            // Esc in the terminal stops the running turn: here it is the stop on the bar
             if !isStopOn() { self?.toggleStop() }
         }
         mirrorPage.onRelease = { [weak self] in self?.returnMirrorFocus() }

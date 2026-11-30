@@ -171,8 +171,8 @@ ensure_hud() {
 }
 
 # Tell the HUD that the walkthrough itself is at work: acting on the screen (keys, clicks, windows,
-# terminal commands) or narrating. The bar shows its stop button only then; otherwise it names the
-# state (waiting, updating the skill, other work). The HUD compares these times with the tool call's.
+# terminal commands) or narrating. The ring at the bar's end is the stop only then; otherwise it shows
+# the state (waiting, updating the skill, other work). The HUD compares these times with the tool call's.
 mark_action() { touch "$DW_HOME/activity-action"; }
 mark_narration() { touch "$DW_HOME/activity-narration"; }
 

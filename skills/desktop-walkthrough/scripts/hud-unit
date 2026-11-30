@@ -1,11 +1,11 @@
 #!/bin/bash
-# hud-unit — unit and render tests of the HUD's acting UI (the screen border and the acting label).
+# hud-unit — unit and render tests of the HUD's acting UI (the screen border and the state ring).
 #
-# Why it exists: the HUD's Swift had no tests, and how the border falls off, when the label shows and
-# what it draws are rules a check can read without a screen. This script compiles the three files
-# that hold them (hud/ActingRules.swift, hud/BorderGlow.swift, hud/ActingLabel.swift) with the tests
-# in hud-tests/unit and runs the result: the U tests call the plain functions, the V tests draw the label
-# off screen. It needs no screen and no permission, so it runs in CI and over ssh too.
+# Why it exists: the HUD's Swift had no tests, and how the border falls off, when the ring's words show
+# and what the ring draws are rules a check can read without a screen. This script compiles the three
+# files that hold them (hud/ActingRules.swift, hud/BorderGlow.swift, hud/StateRing.swift) with the tests
+# in hud-tests/unit and runs the result: the U tests call the plain functions, the V tests draw the ring
+# and its words off screen. It needs no screen and no permission, so it runs in CI and over ssh too.
 # references/developing.md, "Checks for the acting UI", says what each id covers.
 #
 # Usage: scripts/hud-unit              one line per test as scripts/dw-check prints them, then a last
@@ -46,7 +46,7 @@ if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
   exit 1
 fi
 trap 'rm -rf "$scratch"' EXIT
-if ! swiftc -swift-version 5 hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift \
+if ! swiftc -swift-version 5 hud/ActingRules.swift hud/BorderGlow.swift hud/StateRing.swift \
   hud-tests/support/*.swift hud-tests/unit/*.swift -o "$scratch/hud-unit" 2> "$scratch/build.log"; then
   echo "  ✗ S2 build: swiftc failed, expected the tests to compile; the compiler's errors follow"
   cat "$scratch/build.log"

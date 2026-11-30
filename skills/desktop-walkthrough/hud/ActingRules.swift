@@ -1,108 +1,162 @@
-// Rules of the acting UI as plain functions: how the acting label's light and dots run, when the
-// screen border and the label show, what VoiceOver hears, and how wide the end of the bar is.
+// Rules of the acting UI as plain functions: how the state ring turns and when its words show, when
+// the screen border shows, what VoiceOver hears, and how wide the end of the bar is.
 // Foundation only: scripts/hud-unit compiles this file without the rest of the HUD (hud-tests/unit).
 import Foundation
 
-/// Timing and colours of the acting label ("Claude using Mac" with dots and a band of light).
+/// What the session is doing, as the state ring at the end of the bar shows it.
+enum Activity: String {
+    /// The walkthrough itself is acting (narrating, clicking, typing, selecting): the ring is the stop button.
+    case performing
+    /// The user pressed stop: the ring clears the stop.
+    case stopped
+    /// The turn has ended, or the agent waits for the user or for something it started.
+    case waiting
+    /// The agent is changing this skill (the HUD, `dw`, the hooks, the documents).
+    case skill
+    /// The agent is working on something else (reading, checking, preparing).
+    case other
+}
+
+/// Timing of the state ring: Claude's arc running around the stop while the agent has the Mac, and
+/// the words that grow out of the ring after a change of state.
 ///
-/// Why it exists: the numbers were measured from the owner's reference capture, and a check must be
-/// able to ask "what shows 1.2 seconds in" without a screen or a clock. Read by {@link ActingLabel}
-/// for every drawing; U1 to U8 and U19 in hud-tests/unit hold each value.
-enum ActingTiming {
-    /// The label's words; the dots follow them without a space.
-    static let words = "Claude using Mac"
-    /// Seconds from the start of one pass of the band to the start of the next.
-    static let period = 2.2
-    /// Seconds the band takes to cross the label; nothing is lit for the rest of the period.
-    static let sweep = 1.2
-    /// How far the band reaches to either side of its centre, as a fraction of the label's width.
-    static let bandHalfWidth = 0.21
-    /// Seconds each number of dots stays.
-    static let dotStep = 0.4
-    /// Most dots after the words; the label's width is always that of the words with all of them.
-    static let dotLimit = 3
+/// Why it exists: a check must be able to ask "where is the arc 0.3 seconds in" or "are the words
+/// still out 5 seconds after the change" without a screen or a clock. Read by {@link StateRing} and
+/// {@link RingWords} for every drawing and by {@link ActingRule.showsWords}; U8 and U30 to U32 hold each value.
+enum RingTiming {
+    /// Seconds the arc takes to go once around the ring.
+    static let turn = 1.1
+    /// Seconds the words stay out after a change of state.
+    static let wordsShown = 5.0
+    /// Seconds the words take to grow out of the ring, and to fold back into it.
+    static let reveal = 0.3
 
-    /// The lit colour as sRGB bytes.
-    static let litColour: (red: UInt8, green: UInt8, blue: UInt8) = (255, 255, 255)
-    /// The plate's fill as sRGB bytes: the dark pill the reference's text sits on.
-    static let plateColour: (red: UInt8, green: UInt8, blue: UInt8) = (25, 31, 47)
-
-    /// Whole milliseconds of `elapsed` seconds, never negative.
+    /// Whole milliseconds of `seconds`, never negative.
     ///
-    /// Why it exists: in floating point 1.2 / 0.4 is just under 3, so a rule written in seconds showed
-    /// two dots at 1.2 s. Every rule below counts in these whole numbers instead.
+    /// Why it exists: in floating point a rule written in seconds lands just beside its boundary
+    /// (1.2 / 0.4 is just under 3). Every rule here counts in these whole numbers instead.
     ///
-    /// @param elapsed - Seconds since the label last went from hidden to shown.
-    /// @returns The elapsed time in milliseconds, rounded to the nearest one.
-    private static func milliseconds(_ elapsed: Double) -> Int {
-        max(0, Int((elapsed * 1000).rounded()))
+    /// @param seconds - A time in seconds; a negative one counts as 0.
+    /// @returns The time in milliseconds, rounded to the nearest one.
+    static func milliseconds(_ seconds: Double) -> Int {
+        max(0, Int((seconds * 1000).rounded()))
     }
 
-    /// Dots after the words: 0, 1, 2, 3, 0, … one step every 0.4 s.
+    /// Where the head of the arc is, in degrees clockwise from the top of the ring.
     ///
-    /// Called by {@link ActingLabel} for every drawing while it animates.
+    /// Called by {@link StateRing} for every drawing while the arc turns.
     ///
-    /// @param elapsed - Seconds since the label last went from hidden to shown.
-    /// @returns The number of dots to draw, 0 to {@link ActingTiming.dotLimit}.
-    static func dotCount(elapsed: Double) -> Int {
-        let step = Int((dotStep * 1000).rounded())
-        return (milliseconds(elapsed) / step) % (dotLimit + 1)
+    /// @param elapsed - Seconds since the arc appeared.
+    /// @returns 0 up to (not including) 360: once around every {@link RingTiming.turn} seconds.
+    static func arcAngle(elapsed: Double) -> Double {
+        let period = milliseconds(turn)
+        return Double(milliseconds(elapsed) % period) * 360 / Double(period)
     }
 
-    /// Centre of the band of light as a fraction of the label's width.
+    /// True when the arc turns.
     ///
-    /// The band enters from before the first letter (−0.21) and leaves after the last (1.21), so a
-    /// pass begins and ends with nothing lit.
-    ///
-    /// @param elapsed - Seconds since the label last went from hidden to shown.
-    /// @returns The centre while a pass runs; nil between two passes.
-    static func bandCentre(elapsed: Double) -> Double? {
-        let phase = milliseconds(elapsed) % Int((period * 1000).rounded())
-        let sweepTime = Int((sweep * 1000).rounded())
-        guard phase < sweepTime else { return nil }
-        return -bandHalfWidth + (1 + 2 * bandHalfWidth) * Double(phase) / Double(sweepTime)
-    }
-
-    /// How lit a point of the label is: 1 under the middle of the band, falling in a straight line
-    /// to 0 at {@link ActingTiming.bandHalfWidth} away from it.
-    ///
-    /// Called by {@link ActingLabel} once per character, with the character's horizontal centre.
-    ///
-    /// @param x - The point as a fraction of the label's width (0 is its left end).
-    /// @param elapsed - Seconds since the label last went from hidden to shown.
-    /// @returns 0 (the resting colour) to 1 (the lit colour).
-    static func light(at x: Double, elapsed: Double) -> Double {
-        guard let centre = bandCentre(elapsed: elapsed) else { return 0 }
-        return max(0, 1 - abs(x - centre) / bandHalfWidth)
-    }
-
-    /// True when the light and the dots run.
-    ///
-    /// The motion is the one repeating animation on the HUD, so two switches stop it: the setting
-    /// `bar.shimmer`, and the system's "Reduce motion".
+    /// The arc is the one repeating animation on the HUD, so two switches stop it: the setting
+    /// `bar.shimmer`, and the system's "Reduce motion". A ring that stands still keeps its arc.
     ///
     /// @param settingOn - The value of the setting `bar.shimmer`.
     /// @param reduceMotion - The system's "Reduce motion" display setting.
-    /// @returns False when either switch asks for a label that stands still.
-    static func animates(settingOn: Bool, reduceMotion: Bool) -> Bool {
+    /// @returns False when either switch asks for a ring that stands still.
+    static func spins(settingOn: Bool, reduceMotion: Bool) -> Bool {
         settingOn && !reduceMotion
     }
 
-    /// The label's colour at rest as sRGB bytes.
+    /// How far the words are out, a moment after they were asked to show or to fold.
+    ///
+    /// They grow and fold at one steady pace, so words asked to fold halfway out fold from where
+    /// they are. Called by {@link RingWords} for every drawing.
+    ///
+    /// @param from - How far out they were when asked, 0 (in the ring) to 1 (all out).
+    /// @param showing - True when they were asked to show, false when asked to fold.
+    /// @param elapsed - Seconds since they were asked.
+    /// @param animates - False with "Reduce motion": they are out, or in, at once.
+    /// @returns 0 to 1.
+    static func revealProgress(from: Double, showing: Bool, elapsed: Double, animates: Bool) -> Double {
+        guard animates else { return showing ? 1 : 0 }
+        let step = Double(milliseconds(elapsed)) / Double(milliseconds(reveal))
+        return showing ? min(1, from + step) : max(0, from - step)
+    }
+
+    /// Share of the words' plate that is drawn for a progress: fast at first, slowing to the end.
+    ///
+    /// @param progress - {@link RingTiming.revealProgress}.
+    /// @returns 0 to 1, an ease out of the progress (1 − (1 − p)³).
+    static func revealedShare(progress: Double) -> Double {
+        let clamped = min(1, max(0, progress))
+        return 1 - pow(1 - clamped, 3)
+    }
+}
+
+/// What the state ring and its words say in each state, and their colours.
+///
+/// Why it exists: the ring, its words, the accessibility name and the checks must agree on one
+/// wording per state. Read by {@link StateRing}, {@link RingWords} and {@link HUD.updateRingWords};
+/// U32 and U33 hold the words and the colours.
+enum RingLook {
+    /// The red of the stop as sRGB bytes: the system's red in the dark appearance.
+    static let red: (red: UInt8, green: UInt8, blue: UInt8) = (255, 69, 58)
+    /// The stop's red under the pointer.
+    static let hoverRed: (red: UInt8, green: UInt8, blue: UInt8) = (255, 105, 97)
+    /// The stop's red while it is held.
+    static let pressedRed: (red: UInt8, green: UInt8, blue: UInt8) = (214, 48, 40)
+    /// Claude's orange: the arc fades in to it.
+    static let claude: (red: UInt8, green: UInt8, blue: UInt8) = (217, 119, 87)
+    /// The light orange at the arc's head.
+    static let claudeLight: (red: UInt8, green: UInt8, blue: UInt8) = (255, 196, 170)
+    /// The purple of skill work.
+    static let purple: (red: UInt8, green: UInt8, blue: UInt8) = (191, 90, 242)
+    /// The words' plate: the dark pill of the owner's reference capture.
+    static let plate: (red: UInt8, green: UInt8, blue: UInt8) = (25, 31, 47)
+    /// The words that say what a click on the ring does.
+    static let hoverColour: (red: UInt8, green: UInt8, blue: UInt8) = (154, 163, 189)
+    /// Opacity of the white rim around the words' plate: the strength of the bar's own outline, or a
+    /// full line with "Increase contrast". Over a dark page the plate's shape is gone without it.
+    static let rim: (plain: Double, increaseContrast: Double) = (0.14, 0.6)
+
+    /// The words that grow out of the ring for a state.
+    ///
+    /// @param activity - The session's state.
+    /// @returns One short line; the acting one names Claude and the Mac.
+    static func words(_ activity: Activity) -> String {
+        switch activity {
+        case .performing: return "Claude が Mac を操作中"
+        case .stopped: return "停止しました"
+        case .waiting: return "待機中 — Mac はあなたの番です"
+        case .skill: return "スキル更新中"
+        case .other: return "その他作業中"
+        }
+    }
+
+    /// What the words add while the pointer rests on the ring: what a click does.
+    ///
+    /// @param activity - The session's state.
+    /// @returns The click's effect while the ring takes clicks (acting, stopped); nil otherwise.
+    static func hoverWords(_ activity: Activity) -> String? {
+        switch activity {
+        case .performing: return "クリックで停止"
+        case .stopped: return "クリックで解除"
+        default: return nil
+        }
+    }
+
+    /// The colour of the words.
     ///
     /// @param increaseContrast - The system's "Increase contrast" display setting.
-    /// @returns The reference's dim blue-grey, or the lit colour with "Increase contrast": the
-    ///   label is then white, the band cannot be seen, and the dots still run.
-    static func restingColour(increaseContrast: Bool) -> (red: UInt8, green: UInt8, blue: UInt8) {
-        increaseContrast ? litColour : (150, 159, 180)
+    /// @returns The reference's near-white, or white with "Increase contrast".
+    static func wordsColour(increaseContrast: Bool) -> (red: UInt8, green: UInt8, blue: UInt8) {
+        increaseContrast ? (255, 255, 255) : (233, 236, 245)
     }
 }
 
 /// What shows, and what is said, while the walkthrough acts.
 ///
-/// Why it exists: the screen border, the acting label and VoiceOver must agree about who has the
-/// Mac, and each used to be decided where it was drawn. Asked by {@link HUD.updatePerformingBorder}
-/// and {@link HUD.applyActivity} on every refresh tick; U18, U20 and U21 hold each rule.
+/// Why it exists: the screen border, the state ring and VoiceOver must agree about who has the
+/// Mac, and each used to be decided where it was drawn. Asked by {@link HUD.updatePerformingBorder},
+/// {@link HUD.applyActivity} and {@link HUD.updateRingWords}; U18, U20, U21 and U31 hold each rule.
 enum ActingRule {
     /// What VoiceOver hears when the agent takes the Mac.
     static let takesLine = "Claude が Mac を操作します"
@@ -134,24 +188,32 @@ enum ActingRule {
         handoff(performing: performing, typing: typing) && !hudHidden && settingOn
     }
 
-    /// True when the plate and its label show on the bar.
+    /// True when the ring's words are out on the bar.
     ///
+    /// They grow out of the ring for {@link RingTiming.wordsShown} seconds after each change of state
+    /// and whenever the pointer rests on the ring. While the user types in the Mirror the acting
+    /// words stay in: they would say the opposite of the status line.
+    ///
+    /// @param sinceChange - Seconds since the state last changed; nil before the first change.
+    /// @param hovered - The pointer rests on the ring.
     /// @param performing - The session state is `.performing`.
     /// @param typing - The HUD's mode is `typing`.
-    /// @param fits - The bar is wide enough for the label ({@link TrailingSlot.labelFits}).
-    /// @param underNotch - The plate lies under the display notch ({@link ActingRule.underNotch}).
-    /// @returns True while the agent has the Mac and the plate has room in a place that can be read.
-    static func showsLabel(performing: Bool, typing: Bool, fits: Bool, underNotch: Bool) -> Bool {
-        handoff(performing: performing, typing: typing) && fits && !underNotch
+    /// @param fits - The words have room on the bar ({@link BarEnd.wordsFit}).
+    /// @param underNotch - The words would lie under the display notch ({@link ActingRule.underNotch}).
+    /// @returns True while the words are wanted and have room in a place that can be read.
+    static func showsWords(sinceChange: Double?, hovered: Bool, performing: Bool, typing: Bool, fits: Bool, underNotch: Bool) -> Bool {
+        // A change on a clock that was replaced later reads as negative: no change since
+        let recent = sinceChange.map { $0 >= 0 && RingTiming.milliseconds($0) < RingTiming.milliseconds(RingTiming.wordsShown) } ?? false
+        return (recent || hovered) && !(performing && typing) && fits && !underNotch
     }
 
-    /// True when the plate lies under the display notch widened by `margin` on its left and its right.
+    /// True when a rectangle lies under the display notch widened by `margin` on its left and its right.
     ///
-    /// Touching the widened notch is not under it: a plate that ends where the margin begins shows,
-    /// and so does a plate on a bar below the notch. Called by {@link HUD.applyActivity} on every
-    /// refresh tick with the plate's place on screen.
+    /// Touching the widened notch is not under it: words that end where the margin begins show,
+    /// and so do words on a bar below the notch. Called by {@link HUD.updateRingWords} with the
+    /// words' place on screen.
     ///
-    /// @param plate - The plate's rectangle, in screen points.
+    /// @param plate - The words' plate, in screen points.
     /// @param notch - The notch's rectangle, in screen points.
     /// @param margin - Points kept clear on either side of the notch.
     /// @returns True when any part of the plate is under the notch or within the margin beside it.
@@ -193,54 +255,80 @@ enum ActingRule {
     }
 }
 
-/// Widths at the trailing end of the bar: the slot that holds the acting label with the stop
-/// button, or the state badge.
+/// Widths at the trailing end of the bar: the panel buttons, the divider, the state ring and the
+/// resize handle, and the room of the ring's words.
 ///
-/// Why it exists: the slot used to be 88 points wide for the stop button and 132 for the badge, so
-/// the divider and the three icon buttons jumped by 44 points at every change of state. It now has
-/// one width in every state. Read by {@link HUD.buildStatusBar} and {@link HUD.layoutBarForHeight};
-/// U9 and U10 hold the rules, and the acting check reads the real layout against them (W4, W10).
-enum TrailingSlot {
-    /// Width of the stop button.
-    static let stopWidth = 88.0
-    /// Width of the state badge: its longest label fits.
-    static let badgeWidth = 132.0
-    /// Gap between the plate and the stop button.
-    static let gap = 8.0
-    /// Room of the plate on either side of its text.
-    static let plateInset = 10.0
-    /// Point size of the type in the slot: the state badge and the acting label, both semibold.
+/// Why it exists: the end of the bar was 410 points (38-point buttons and a slot of 241 for the
+/// acting label beside the stop button). Plate-less 26-point buttons and one ring make it 141, the
+/// same in every state, so nothing left of it moves when the state changes. Read by
+/// {@link HUD.buildStatusBar}, {@link HUD.setAskButton} and {@link HUD.layoutBarForHeight}; U9 and U10
+/// hold the rules, and the acting check reads the real layout against them (W4, W10, W19, W21).
+enum BarEnd {
+    /// Width of a panel button (the hand, the book, the chat, the sliders): its largest height too.
+    static let buttonWidth = 26.0
+    /// Gap between two panel buttons.
+    static let buttonGap = 2.0
+    /// The panel buttons that always show; the hand shows only while a question is open.
+    static let buttonCount = 3
+    /// Room on either side of the divider.
+    static let dividerMargin = 6.0
+    /// Width of the divider.
+    static let dividerWidth = 1.0
+    /// Largest diameter of the ring.
+    static let ring = 28.0
+    /// Gap between the ring and the resize handle.
+    static let ringMargin = 6.0
+    /// Width of the resize handle at the bar's end.
+    static let resizeWidth = 12.0
+    /// Gap between the words' plate and the ring.
+    static let wordsGap = 6.0
+    /// Room of the words' plate on either side of its text.
+    static let wordsInset = 12.0
+    /// Point size of the words, semibold.
     static let typeSize = 13.0
-    /// The bar's fixed parts with the prompt button and the status icon showing: the grip, the
-    /// icon and its gaps, the four buttons and their gaps, the divider and the resize handle.
-    static let fixedChrome = 293.0
-    /// The least width the status line keeps, whatever else shows.
-    static let minimumStatusWidth = 200.0
 
-    /// Width of the plate for a text of a given width.
+    /// Width of the bar's end, from the first panel button's left edge to the bar's right edge.
     ///
-    /// @param textWidth - Width of the words with all their dots, in points.
+    /// @param askShown - Whether the hand button shows (a question is open).
+    /// @returns 141 points, or 169 with the hand button: the same in every state of the session.
+    static func width(askShown: Bool) -> Double {
+        let buttons = Double(buttonCount + (askShown ? 1 : 0))
+        return buttons * buttonWidth + (buttons - 1) * buttonGap + 2 * dividerMargin + dividerWidth + ring + ringMargin + resizeWidth
+    }
+
+    /// Height of the panel buttons on a bar of a given height.
+    ///
+    /// @param barHeight - The bar's height, in points.
+    /// @returns The button's width (a circle) on a bar of 30 points or more; 4 points less than the
+    ///   bar below that, never under 18: the height of a 15-point symbol's image, and of a line of
+    ///   13-point type (the ring's words, which are as high as the buttons).
+    static func buttonHeight(barHeight: Double) -> Double {
+        min(buttonWidth, max(18, barHeight - 4))
+    }
+
+    /// Diameter of the ring on a bar of a given height.
+    ///
+    /// @param barHeight - The bar's height, in points.
+    /// @returns 28 on a bar of 34 points or more; 6 points less than the bar below that, never under 14.
+    static func ringDiameter(barHeight: Double) -> Double {
+        min(ring, max(14, barHeight - 6))
+    }
+
+    /// Width of the words' plate for a text of a given width.
+    ///
+    /// @param textWidth - Width of the words, in points.
     /// @returns The text rounded up to a whole point, and the plate's room on both sides.
-    static func plateWidth(textWidth: Double) -> Double {
-        textWidth.rounded(.up) + 2 * plateInset
+    static func wordsWidth(textWidth: Double) -> Double {
+        textWidth.rounded(.up) + 2 * wordsInset
     }
 
-    /// True when the status line keeps its least width with the label on the bar.
+    /// True when the words have room: they grow over the panel buttons and the end of the status
+    /// line, never past the status line's start.
     ///
-    /// @param barWidth - Width of the bar, in points.
-    /// @param plateWidth - Width of the plate ({@link TrailingSlot.plateWidth}).
-    /// @returns False on a bar too narrow for the label; the label is then never shown.
-    static func labelFits(barWidth: Double, plateWidth: Double) -> Bool {
-        barWidth - fixedChrome - width(plateWidth: plateWidth, labelFits: true) >= minimumStatusWidth
-    }
-
-    /// Width of the slot, the same in every state of the session.
-    ///
-    /// @param plateWidth - Width of the plate ({@link TrailingSlot.plateWidth}).
-    /// @param labelFits - Whether the bar has room for the label ({@link TrailingSlot.labelFits}).
-    /// @returns The plate, the gap and the stop button, never less than the badge; the badge's
-    ///   width when the label does not fit.
-    static func width(plateWidth: Double, labelFits: Bool) -> Double {
-        labelFits ? max(badgeWidth, plateWidth + gap + stopWidth) : badgeWidth
+    /// @param wordsMinX - Left edge of the words' plate, in the bar's points.
+    /// @param statusMinX - Left edge of the status line, in the bar's points.
+    /// @returns False on a bar too narrow for the words; they then stay in the ring.
+    static func wordsFit(wordsMinX: Double, statusMinX: Double) -> Bool {
+        wordsMinX >= statusMinX
     }
 }

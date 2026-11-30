@@ -23,7 +23,7 @@ extension HUD {
     ///
     /// Why it exists: the user switched to another app in the middle of a performed step, the agent's
     /// keys were refused or went nowhere and the step fell apart; while the agent only waits, edits
-    /// its skill or checks something, the user is free to use the Mac. The stop button says the same
+    /// its skill or checks something, the user is free to use the Mac. The ring's arc says the same
     /// at one end of the bar; the border says it wherever the user is looking.
     /// It takes no argument: {@link ActingRule.showsBorder} decides from the state and the mode the
     /// HUD last saw, so every caller gets the same answer. Called by {@link HUD.applyActivity} on

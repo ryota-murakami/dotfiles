@@ -18,6 +18,20 @@ final class IconButton: NSButton {
     var activeTint: NSColor? { didSet { updateLook() } }
     /// Background while `isActive`.
     var activeFill = NSColor.white.withAlphaComponent(0.18) { didSet { updateLook() } }
+    /// No plate at rest, only under the pointer, while pressed and while `isActive`: the bar's
+    /// buttons, so that its end reads as four symbols. "Increase contrast" keeps the plate and its outline.
+    ///
+    /// Such a button is also laid out by its frame. AppKit gives a borderless button 3.75 points of
+    /// alignment insets above and below, so a bar button asked to be 26 points high was 33.5, and its
+    /// plate a tall pill instead of a circle.
+    var platelessAtRest = false {
+        didSet {
+            needsLayout = true
+            updateLook()
+        }
+    }
+
+    override var alignmentRectInsets: NSEdgeInsets { platelessAtRest ? NSEdgeInsetsZero : super.alignmentRectInsets }
     /// Colour of a dot at the button's corner, nil for none: what the button stands for waits out of
     /// sight (the hand button while an open question is not before the user).
     var badgeColor: NSColor? {
@@ -102,7 +116,7 @@ final class IconButton: NSButton {
         let white = NSColor.white
         let fill: NSColor = isPressed ? white.withAlphaComponent(0.30)
             : isActive ? activeFill
-            : white.withAlphaComponent(isHovered ? 0.14 : (contrast ? 0.20 : 0.06))
+            : white.withAlphaComponent(isHovered ? 0.14 : (contrast ? 0.20 : (platelessAtRest ? 0 : 0.06)))
         layer?.backgroundColor = fill.hudCG
         // "Increase contrast": the button's outline shows, not only its faint fill
         layer?.borderWidth = contrast ? 1 : 0
@@ -253,78 +267,6 @@ final class CapsuleButton: NSButton {
         }
         // A card parked at the screen edge cannot be answered, and a feedback button rests after a press
         alphaValue = isEnabled ? 1 : 0.45
-    }
-}
-
-/// The one-click stop control at the trailing end of the bar.
-///
-/// Why it exists: stopping the agent must not need a menu. It is red, labelled and set apart from the
-/// other buttons so it is easy to hit and hard to hit by accident. Built and owned by {@link HUD}.
-final class StopButton: NSButton {
-    var isHovered = false { didSet { if oldValue != isHovered { updateLook() } } }
-    /// True while the mouse button is held on it.
-    private var isPressed = false { didSet { if oldValue != isPressed { updateLook() } } }
-    private var stopped = false
-
-    init(target: AnyObject?, action: Selector) {
-        super.init(frame: .zero)
-        isBordered = false
-        imagePosition = .imageLeading
-        imageHugsTitle = true
-        wantsLayer = true
-        layer?.cornerRadius = 10
-        self.target = target
-        self.action = action
-        translatesAutoresizingMaskIntoConstraints = false
-        setStopped(false)
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    /// Switch between "stop" (red) and "clear the stop" (outlined) looks.
-    func setStopped(_ value: Bool) {
-        stopped = value
-        let text = value ? "解除" : "停止"
-        let symbol = value ? "arrow.uturn.backward" : "stop.fill"
-        let label = value ? "停止を解除" : "エージェントを停止"
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .bold))
-        contentTintColor = .white
-        attributedTitle = NSAttributedString(string: " " + text, attributes: [
-            .font: NSFont.systemFont(ofSize: 14, weight: .bold), .foregroundColor: NSColor.white,
-        ])
-        toolTip = value ? "停止を解除します（メッセージを送っても解除されます）" : "エージェントの処理を今すぐ止めます（⌃⌥⌘. でも止められます）"
-        // The visible title is just "停止": give assistive tools the full meaning
-        setAccessibilityTitle(label)
-        setAccessibilityLabel(label)
-        updateLook()
-    }
-
-    /// The press shows for as long as the button is held.
-    override func mouseDown(with event: NSEvent) {
-        isPressed = true
-        super.mouseDown(with: event)
-        isPressed = false
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateLook()
-    }
-
-    private func updateLook() {
-        if stopped {
-            layer?.backgroundColor = NSColor.white.withAlphaComponent(isPressed ? 0.38 : (isHovered ? 0.30 : 0.16)).cgColor
-            layer?.borderColor = NSColor.white.withAlphaComponent(0.8).cgColor
-            layer?.borderWidth = 1
-        } else {
-            // The system's red for a destructive control, with its own hover and press variants
-            let red = NSColor.systemRed
-            layer?.backgroundColor = (isPressed ? red.withSystemEffect(.pressed) : (isHovered ? red.withSystemEffect(.rollover) : red)).hudCG
-            layer?.borderWidth = 0
-        }
     }
 }
 
@@ -756,91 +698,6 @@ func popupFrame(size: NSSize, anchor: NSRect, visible: NSRect, sides: [PopupSide
     // It fits nowhere whole: the roomier of above and below, as tall as that room allows
     let side: PopupSide = room(.above) >= room(.below) ? .above : .below
     return frame(side, NSSize(width: min(size.width, area.width), height: min(size.height, max(minHeight, room(side)))))
-}
-
-/// What the session is doing, as the bar shows it at its trailing end.
-enum Activity: String {
-    /// The walkthrough itself is acting (narrating, clicking, typing, selecting): the stop button shows.
-    case performing
-    /// The user pressed stop.
-    case stopped
-    /// The turn has ended, or the agent waits for the user or for something it started.
-    case waiting
-    /// The agent is changing this skill (the HUD, `dw`, the hooks, the documents).
-    case skill
-    /// The agent is working on something else (reading, checking, preparing).
-    case other
-}
-
-/// A label, not a button: the state of the session, shown where the stop button sits while there is
-/// nothing on screen to stop.
-///
-/// Why it exists: a red stop button that is always there says "something is being done on your
-/// screen" even while the agent waits for an answer or edits its own skill. The button shows only
-/// while the walkthrough acts; the rest of the time this badge names the state. Owned by {@link HUD},
-/// switched by {@link HUD.applyActivity}.
-final class StateBadge: NSView {
-    private let icon = NSImageView()
-    private let text = NSTextField(labelWithString: "")
-
-    init() {
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 10
-        translatesAutoresizingMaskIntoConstraints = false
-        text.font = .systemFont(ofSize: CGFloat(TrailingSlot.typeSize), weight: .semibold)
-        text.textColor = .labelColor
-        text.lineBreakMode = .byClipping
-        let row = NSStackView(views: [icon, text])
-        row.orientation = .horizontal
-        row.spacing = 5
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-        NSLayoutConstraint.activate([
-            row.centerXAnchor.constraint(equalTo: centerXAnchor),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-        setAccessibilityElement(true)
-        setAccessibilityRole(.staticText)
-        show(.waiting)
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    /// Width the bar gives the badge: the longest label fits.
-    static let width = CGFloat(TrailingSlot.badgeWidth)
-
-    private var shown: Activity = .waiting
-
-    /// Name a state. `.performing` and `.stopped` belong to the stop button; the badge is hidden then.
-    ///
-    /// The plate has no colour of its own: on the bar, colour is kept for the stop button and the
-    /// screen border ("the agent is operating the Mac"), and the surfaces' own colours mean those
-    /// surfaces. The symbol and the words tell the states apart.
-    func show(_ activity: Activity) {
-        shown = activity
-        let look: (label: String, symbol: String, tint: NSColor)
-        switch activity {
-        case .skill: look = ("スキル更新中", "hammer.fill", .systemPurple)
-        case .other: look = ("その他作業中", "gearshape.fill", .secondaryLabelColor)
-        default: look = ("待機中", "pause.circle.fill", .secondaryLabelColor)
-        }
-        icon.image = NSImage(systemSymbolName: look.symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
-        icon.contentTintColor = look.tint
-        text.stringValue = look.label
-        let contrast = DisplayOptions.increaseContrast
-        layer?.backgroundColor = NSColor.white.withAlphaComponent(contrast ? 0.20 : 0.10).cgColor
-        layer?.borderWidth = contrast ? 1 : 0
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.6).cgColor
-        toolTip = "セッションの状態：\(look.label)（⌃⌥⌘. でいつでも止められます）"
-        setAccessibilityLabel("状態：\(look.label)")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        show(shown)
-    }
 }
 
 /// Collection behaviour of the status bar and the screen border: on every desktop (Space), over

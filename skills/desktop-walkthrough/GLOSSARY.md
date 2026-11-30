@@ -53,9 +53,13 @@ _Avoid_: keycast (that is the command and the file), key logger (it never reads 
 The glowing line around every screen while the agent operates the Mac.
 _Avoid_: frame, green line
 
-**Acting label**:
-The words on the Status bar, beside the stop button, that say the agent is operating the Mac.
-_Avoid_: spinner, shimmer (that is how it is drawn)
+**State ring**:
+The circle at the end of the Status bar. While the agent operates the Mac it is the red stop with Claude's orange arc running around it; while stopped it clears the stop; otherwise it carries the state's symbol (待機中, スキル更新中, その他作業中) and takes no click.
+_Avoid_: stop button, state badge, acting label (the three controls it replaced on 2026-12-01)
+
+**Ring words**:
+The words that grow out of the state ring for five seconds after each change of state, and while the pointer rests on it.
+_Avoid_: tooltip, toast
 
 ### Inside the Mirror
 

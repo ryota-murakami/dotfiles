@@ -3,13 +3,15 @@
 // - Status bar: translucent and click-through; drag the grip to move it, the right edge to change its
 //   width, the top or bottom edge to change its height (a taller bar shows more lines of the status).
 //   Beside the display notch the text leaves the notch's span empty.
-//   Always-visible controls: mirror on/off, settings, and a one-click stop at the trailing end.
-// - Screen border and acting label: while the agent has the Mac, a glowing blue border around every
-//   screen and "Claude using Mac" beside the stop button; a state badge in their place otherwise.
+//   Always-visible controls: explainer and mirror on/off, settings, and the state ring at the
+//   trailing end, which is a one-click stop while the walkthrough acts.
+// - Screen border and state ring: while the agent has the Mac, a glowing blue border around every
+//   screen and Claude's orange arc around the red stop; the state's symbol on the ring otherwise.
+//   Words grow out of the ring for a few seconds after each change of state.
 // - Mirror: the conversation of the agent session with a message box; close button in its header,
 //   drag the header to move, any edge to resize.
 // - Settings: one registry (Settings.swift) shown as a card above the bar (SettingsCard.swift).
-// - Stop: the red button on the bar, or Control-Option-Command-Period from anywhere.
+// - Stop: the red ring on the bar, or Control-Option-Command-Period from anywhere.
 // - Hide: right Command with right Option, pressed together and let go (the user can record other
 //   keys in the settings), takes every surface off the screen and brings it back; the HUD keeps
 //   running meanwhile.
@@ -24,9 +26,9 @@
 // (one-click answers), SettingsCard.swift (settings UI over Settings.swift), Controls.swift
 // (shared controls and the stop shortcut). Reading.swift holds the reading feedback (what was read,
 // achievements, the cleared page), with Sound.swift and Effects.swift for what answers it.
-// KeyCast.swift draws the keys the walkthrough sends. Border.swift shows the screen border and
-// ActingLabel.swift the acting label, both while the agent has the Mac; their rules are the plain
-// functions of BorderGlow.swift and ActingRules.swift.
+// KeyCast.swift draws the keys the walkthrough sends. Border.swift shows the screen border while
+// the agent has the Mac, and StateRing.swift the ring at the bar's end with its words; their rules
+// are the plain functions of BorderGlow.swift and ActingRules.swift.
 import AppKit
 import Carbon.HIToolbox
 import QuartzCore
@@ -190,18 +192,19 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// Width of {@link HUD.askButton} and its gap to the next button: both zero while no question is open.
     var askButtonWidth: NSLayoutConstraint?
     var askButtonGap: NSLayoutConstraint?
-    lazy var stopButton = StopButton(target: self, action: #selector(toggleStop))
-    /// Shown in the stop button's place while the walkthrough is not acting (see {@link Activity}).
-    let stateBadge = StateBadge()
-    /// "Claude using Mac" on its plate, left of the stop button while the agent has the Mac (see ActingLabel.swift).
-    let actingLabel = ActingLabel(frame: .zero)
-    /// The trailing end of the bar: the plate with the stop button, or the state badge. It has one
-    /// width in every state, so nothing left of it moves when the state changes (see {@link TrailingSlot}).
-    let trailingSlot = NSLayoutGuide()
-    /// Width of {@link HUD.trailingSlot}: set by {@link HUD.layoutBarForHeight} from the bar's width.
-    var slotWidth: NSLayoutConstraint?
-    /// True while the bar is wide enough for the acting label ({@link TrailingSlot.labelFits}).
-    var actingLabelFits = false
+    /// The end of the bar: the red stop with Claude's arc while the agent acts, the button that
+    /// clears a stop, or the state's symbol (see StateRing.swift and {@link Activity}).
+    let ring = StateRing()
+    /// The words that grow out of the ring for a while after each change of state and while the
+    /// pointer rests on it (see {@link HUD.updateRingWords}).
+    let ringWords = RingWords()
+    /// When the state last changed, on {@link HUD.actingClock}: the words stay out for
+    /// {@link RingTiming.wordsShown} seconds after it. Nil before the first change.
+    var ringWordsShownAt: TimeInterval?
+    /// Width and height of the ring: set by {@link HUD.layoutBarForHeight} from the bar's height.
+    var ringSize: [NSLayoutConstraint] = []
+    /// Height of the words' plate: set by {@link HUD.layoutBarForHeight} with the ring's size.
+    var ringWordsHeight: NSLayoutConstraint?
     /// Whether the user was told that the agent has the Mac at the last refresh: a change is said to VoiceOver.
     var lastHandoff = false
     var lastActivity: Activity?
@@ -219,7 +222,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var borderFadeTick: TimeInterval?
     /// Whether the HUD was hidden at the border's previous update: hiding and showing skip the fade.
     var borderHudHidden = false
-    /// The clock of the acting UI, in seconds: the border's fade and the acting label read it.
+    /// The clock of the acting UI, in seconds: the border's fade, the ring's arc and its words read it.
     ///
     /// Why it is a property: the acting check (hud-tests/acting) replaces it and steps it by exact
     /// amounts, so a fade and a rhythm are compared exactly instead of timed on a busy machine.
@@ -408,7 +411,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.updateCopyHotKey()
             self?.updateKeyCast()
             self?.stepBorderFade()
-            self?.updateActingLabel()
+            self?.updateRing()
         }
         Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.reloadFeed(force: false) }
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.updateTypingFlag() }
@@ -428,7 +431,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "explain.visible": explainer.updateVisibility()
         case "explain.floating": explainer.applyLevel()
         case "border.performing", "border.width": updatePerformingBorder()
-        case "bar.shimmer": applyActingLabelLook()
+        case "bar.shimmer": applyRingLook()
         case "explain.zoom": explainer.applyZoom()
         case "mirror.visible": updateMirrorVisibility()
         case "mirror.fold": reloadFeed(force: true, keepScroll: true)
@@ -457,7 +460,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         notePopup.applyLook()
         settingsCard.applyLook()
         updatePerformingBorder()
-        applyActingLabelLook()
+        applyRingLook()
     }
 
     /// Hand the key display what `dw` wrote since the last tick, with the bar's place so that its
@@ -649,7 +652,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         if line != lastText || m != lastMode {
             lastText = line
             lastMode = m
-            stopButton.setStopped(m == "stopped")
             setStatusIcon(status.symbol, tint: status.tint)
             label.stringValue = status.text
             playChangeEffect(modeChanged: modeChanged, flashColor: m == "stopped" ? .systemRed : .systemOrange,
