@@ -373,7 +373,7 @@ func percentText(_ value: Double) -> String { "\(Int((value * 100).rounded()))%"
 ///
 /// @param value - The stored value of the setting.
 /// @param setting - The setting the value belongs to; its `unit` chooses the form.
-/// @returns The number with the unit ("2 px", "0.5 px"), or a percentage ("95%") for a setting without a unit.
+/// @returns The number with the unit ("2 pt", "0.5 pt"), or a percentage ("95%") for a setting without a unit.
 func sliderValueText(_ value: Double, of setting: Setting) -> String {
     guard let unit = setting.unit else { return percentText(value) }
     let number = value == value.rounded() ? String(Int(value)) : String(format: "%g", value)
@@ -788,7 +788,7 @@ final class StateBadge: NSView {
         wantsLayer = true
         layer?.cornerRadius = 10
         translatesAutoresizingMaskIntoConstraints = false
-        text.font = .systemFont(ofSize: 13, weight: .semibold)
+        text.font = .systemFont(ofSize: CGFloat(TrailingSlot.typeSize), weight: .semibold)
         text.textColor = .labelColor
         text.lineBreakMode = .byClipping
         let row = NSStackView(views: [icon, text])
@@ -808,7 +808,7 @@ final class StateBadge: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     /// Width the bar gives the badge: the longest label fits.
-    static let width: CGFloat = 132
+    static let width = CGFloat(TrailingSlot.badgeWidth)
 
     private var shown: Activity = .waiting
 

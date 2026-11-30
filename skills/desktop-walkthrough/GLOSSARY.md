@@ -49,6 +49,14 @@ _Avoid_: copy, clone, chat window
 The keys the agent sends, drawn large in a corner of the screen for a few seconds.
 _Avoid_: keycast (that is the command and the file), key logger (it never reads the user's keyboard)
 
+**Screen border**:
+The glowing line around every screen while the agent operates the Mac.
+_Avoid_: frame, green line
+
+**Acting label**:
+The words on the Status bar, beside the stop button, that say the agent is operating the Mac.
+_Avoid_: spinner, shimmer (that is how it is drawn)
+
 ### Inside the Mirror
 
 **Transcript**:

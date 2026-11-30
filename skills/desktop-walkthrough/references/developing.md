@@ -15,7 +15,9 @@ Judge a change by that. The HUD is with the user all day, over any app, like a p
 | `scripts/dw` | the helper: every command the agent runs. One function per command, dispatched at the bottom |
 | `hud/HUD.swift` | the HUD class: stored views, launch, timers, settings, stop, lifecycle, and the paths of the state files |
 | `hud/Bar.swift` | the status bar, its click-through, and the session state (`currentActivity`) |
-| `hud/Border.swift` | the green line around the screen while the walkthrough acts |
+| `hud/Border.swift`, `hud/BorderGlow.swift` | the glowing blue border around the screen while the walkthrough acts, and its fade: a click-through window per screen that stretches one small image; the image's pixels and the fade's steps are plain functions |
+| `hud/ActingLabel.swift`, `hud/ActingRules.swift` | the acting label (`Claude using Mac` on its plate beside the stop button) and the rules of the acting UI as plain functions: the label's timing, when the border and the label show, what VoiceOver hears, the widths at the end of the bar |
+| `hud-tests/`, `scripts/hud-unit`, `scripts/hud-acting-check` | the checks of the acting UI (see "Checks for the acting UI" below): `support/` what both share, `unit/` the plain functions and the label drawn off screen, `acting/` the real HUD made to act |
 | `hud/Explainer.swift`, `explainer/page.html` | the explainer panel and the template of a page; the reading panel shared with the note, and Command-C for a selection in either (`PageSelection`) |
 | `hud/Note.swift`, `explainer/note.html` | the note popup and the template of a note |
 | `hud/Reading.swift` | reading feedback: the progress kept in `progress.json`, the achievements, what a mark, an understood note and 次へ lead to |
@@ -31,7 +33,7 @@ Judge a change by that. The HUD is with the user all day, over any app, like a p
 | `packages/handout` | `dw handout`: `src/contract.ts` the shapes dw, the renderer, the builder and page.html meet in (zod schemas, the HANDOUT_* codes); `src/builder` the builder (one file, `dist/builder.html`); `src/controller` the script and CSS inside every Handout |
 | `handout/main.swift` | the Handout renderer: three web views in a concealed window (builder, page, verify), the time limits, a look at dw's process right before publishing, publishing by exclusive create or `renamex_np` swap (a non-Handout found there is left before anything is written). `--hud` renders pages the way the HUD does, for the HUD golden |
 | `fixtures/hud-golden`, `scripts/hud-golden`, `scripts/handout-check` | the HUD regression baseline and the renderer-level cases of `dw handout` (run by `scripts/check` in a logged-in macOS session) |
-| `scripts/dw-check` | dw's plumbing case by case, without the HUD or WebKit: narration, records, resume, audience markers and what `dw handout` checks before its renderer starts (dw's functions under a scratch state, the HUD and the renderer replaced by stand-ins; `scripts/check` runs it on macOS) |
+| `scripts/dw-check` | dw's plumbing case by case, without the HUD or WebKit: narration, records, resume, audience markers and what `dw handout` checks before its renderer starts (dw's functions under a scratch state, the HUD and the renderer replaced by stand-ins; `scripts/check` runs it on macOS). Its last cases run copies of `scripts/check`, `scripts/hud-unit` and `scripts/hud-acting-check` from outside: a mistyped option (exit 2), `-h`, a build that fails (S2) and a test that fails (exit 1); and they build the acting check's program to see it refuse a folder without this run's marker and a folder a live HUD uses (S3) |
 | `hooks/mirror.ts`, `hooks/mirror.test.ts` | what the bridge reports for the mirror: it watches the terminal's drawing events and keeps the rows in the terminal's order |
 | `docs/claude-code-tui/` | how Claude Code draws its terminal UI: the rules the page follows, with where each was read |
 | `hud/Settings.swift`, `hud/SettingsCard.swift` | the options (add one line to the registry to add a setting; a slider shows a percentage unless its line names a `unit`) and the card that shows them |
@@ -45,7 +47,7 @@ Everything the three parts say to each other goes through small files in the sta
 ## The loop
 
 1. Edit the source.
-2. `scripts/check` (bash syntax and pitfalls, shellcheck, Swift typecheck, plugin validation, hooks tests).
+2. `scripts/check` (bash syntax and pitfalls, shellcheck, Swift typecheck, the HUD's unit tests, plugin validation, hooks tests). After a change under `hud/`: `scripts/check --screen`, which also makes a scratch HUD act and reads it (a second status bar and the screen border show for about 20 s).
 3. Try a changed HUD on a **scratch instance**, never on the one the user is watching:
    - build: `swiftc -O -swift-version 5 hud/*.swift -o <tmp>/StatusHUD`
    - give it a state folder of its own and start it: `<tmp>/StatusHUD <tmp state folder>`
@@ -64,6 +66,40 @@ Everything the three parts say to each other goes through small files in the sta
 10. A change to `dw handout` (`packages/handout`, `handout/main.swift`, page.html's Handout mode, `explain_build`): `pnpm --filter @dw/handout test` for the builder and the controller, `pnpm build` and commit `packages/handout/dist` with the source (`scripts/check` fails when the two differ), then `scripts/handout-check`, which exports synthetic Records through the real renderer under a scratch state folder and compares the HUD's rendering with `fixtures/hud-golden`. A change to the HUD's own rendering that is meant: `scripts/hud-golden capture` (it writes nothing unless every fixture page builds; `DW_GOLDEN_DIR` captures into a copy instead), and look at the difference before committing it. A change to dw's records, markers or the checks before the renderer: `scripts/dw-check`, which runs in seconds.
 11. Try a changed bridge without touching the installed plugin: copy `hooks/` and `packages/protocol/src/index.ts` into a dev mod (the plugin-authoring skill says where), with the state folder in `paths()` pointed at a scratch folder, and run a scratch HUD on that folder. A dev mod loads when the turn that wrote it ends, so every trial of a bridge change needs a turn to end; remove the dev mod afterwards.
 
+## Checks for the acting UI
+
+The screen border and the acting label (`Claude using Mac`) show only while a walkthrough acts. Two scripts check them without one.
+
+| Command | Checks | Needs | Takes |
+| --- | --- | --- | --- |
+| `scripts/hud-unit` | the rules as plain functions (the U tests) and the label drawn off screen (the V tests) | `swiftc` | about 10 s |
+| `scripts/hud-acting-check` | the real HUD on a scratch state folder, made to act: what its own objects say (the W assertions) and what its own windows show (the R assertions) | a logged-in macOS session; for R, Screen Recording allowed for the terminal | about 40 s, of which a second status bar and the screen border show for about 20 s |
+| `scripts/hud-acting-check --no-screen` | the same without R | a logged-in macOS session | about 35 s |
+
+While editing the acting UI run `scripts/hud-unit`, then `scripts/hud-acting-check`. Before a commit run `scripts/check --screen`, which runs both with everything else. CI (the job `hud`) runs `scripts/hud-unit`, type-checks the acting check's sources and runs `scripts/hud-acting-check --no-screen` as its last step; when that step fails, the next one prints the `acting.log` of the kept folder.
+
+- **Where a rule goes.** A rule (when something shows, a number, a colour, a width) is a plain function in `hud/ActingRules.swift` or `hud/BorderGlow.swift`, which import Foundation only, with a test in `hud-tests/unit/` that is named by what the user sees and compares with hard-coded values. The views ask the functions and hold no rule of their own.
+- **A render test** (V) draws `ActingLabel` off screen at scale 2 with a clock the test sets (`hud-tests/unit/ActingLabelRenderTests.swift`): make the label, set its clock, draw, and compare the five zones of the text. Glyph edges differ between macOS versions; zones and counts do not.
+- **The acting check holds the HUD's clock and its voice.** `hud-tests/acting/main.swift` starts the real HUD with `startHUD()`, replaces `actingClock` and `speak`, and drives the HUD through the files a session writes. A fade or a rhythm is never timed on the real clock: the check moves its clock by an exact amount, the HUD's own fast timer takes the step, the view's own draw path draws it, and the result is compared exactly. A new assertion about time follows that pattern; on the real clock assert only that a state is reached (`reach`).
+- **It cannot touch the HUD the user is watching.** Its state folder is a scratch one made for that run (the program refuses any other), it registers no system-wide shortcut, it says nothing to VoiceOver, and the script becomes the program, so ending the script's process ends the scratch HUD.
+
+A line reads `  ✓ <id> <name>` (passed), `  ✗ <id> <name>: <found>, expected <what>` (failed, with both values) or `  - <id> <name> (not checked)`. The last line starts with the script's name and gives the counts and the time taken, or the reason when the run is not checked (N0, N1); the counts are then on the line before it. Exit status: 0 passed, 1 failed, 2 an unknown argument (named on standard error before the usage text), 3 not checked and nothing failed, which is never a pass.
+
+| Id | What | When it fails or is not checked |
+| --- | --- | --- |
+| U | the plain functions | a rule or its number changed: change the function and its test together, on purpose, or put the constant back |
+| V | the label as drawn off screen | the drawing no longer follows the rules |
+| S1 | `swiftc` is installed (printed only when it fails) | `xcode-select --install` |
+| S2 | the check builds (printed only when it fails) | the compiler's errors follow the line |
+| S3 | the state folder is the one the script made for this run, no HUD lives in it, and its settings keep the scratch HUD off the keyboard | run the script, never the program inside a kept folder |
+| S4 | the scratch HUD drew its bar within 10 s, holds no system-wide shortcut and runs on the system's clock | read `acting.log` in the kept folder |
+| W | the running HUD's own objects | the line carries the value found and the value expected |
+| R | captures of the HUD's own windows, by window number | open the PNGs in the kept folder |
+| N0 | not checked: no screen session (as over ssh) | run it in a logged-in macOS session |
+| N1 | not checked: the window server gives the check's process no captures | allow Screen Recording for the terminal (System Settings, Privacy & Security, Screen & System Audio Recording), and run it again. A capture was also refused once for a moment and allowed a minute later: run it again before changing a setting. What a locked screen gives was not tried: a capture that fails while the permission stands is a failed R0, not N1 |
+
+A run that fails after its build, or is not checked, keeps its scratch folder and prints `hud-acting-check: kept <path>` on the line before the counts: the captures, `acting.log` (what the HUD wrote to standard error, Auto Layout complaints included) and `build.log`. A build that fails (S2) prints the compiler's errors instead and leaves no folder. `--keep` keeps the folder after a pass too. The display settings (Reduce motion, Reduce transparency, Increase contrast) do not stop the check: it reads them first and expects the form each selects.
+
 ## Things that bit
 
 - A row of the terminal is not one id from start to end. A tool call is drawn as a row of its own while its input arrives and joins a folded run after; a folded run is drawn under one id while the response streams and under another once it is whole; after a compaction the kept messages are drawn again under their own ids. Each case is handled in `hooks/mirror.ts` and has a test: a new one shows as a row that appears twice or never goes away.
@@ -73,6 +109,9 @@ Everything the three parts say to each other goes through small files in the sta
 - The page is told nothing when its panel hides: after a reload it says `ready` again and the HUD forgets the focus and the draft the earlier page reported.
 - What the terminal words itself and a plugin cannot read is left out, never worded by us (the agents under the footer, the user's status line): a line the user has never seen in their terminal does not belong in the mirror.
 
+- A layer's `contents` set by hand belongs on a layer the view hosts (`view.layer = CALayer()` before `wantsLayer`): AppKit may replace the contents of a layer it manages. The screen border does this, and sets `contentsScale` itself, which AppKit does only for layers it manages.
+- A fade stepped by a timer starts at 0, where a fade out ends too. The border's windows left the screen at the first step of their fade in until the step asked for the target as well; it showed only when the acting check held the clock still.
+- The HUD removes a `typing` file it did not write (`updateTypingFlag`, every 0.2 s): a check makes the HUD type by putting a draft into `hud.input`. A setting written into `settings.json` never reaches a running HUD: change it through `settings.set`.
 - The live HUD and a scratch HUD are both called `StatusHUD`: accessibility queries by app name reach the live one. Click the scratch one by coordinates read from a screenshot.
 - The bar ignores the pointer until it rests on a control: `mouse-move`, wait half a second, then click.
 - A web view in a panel that is not on screen can report a size it will not keep: measure again once the panel shows.
