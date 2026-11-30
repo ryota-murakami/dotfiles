@@ -1,8 +1,8 @@
 #!/bin/bash
-# dw-check — the plumbing of scripts/dw, case by case, without the HUD or WebKit: narration, records,
-# resume, audience markers and what `dw handout` checks before its renderer starts. Every case calls
-# dw's own functions (everything but its dispatch) under a scratch DW_HOME and DW_CONFIG; the functions
-# that reach the HUD, the network or the renderer are replaced by stand-ins.
+# dw-check — the plumbing of scripts/dw, case by case, without the HUD or WebKit: narration, dw front,
+# records, resume, audience markers and what `dw handout` checks before its renderer starts. Every case
+# calls dw's own functions (everything but its dispatch) under a scratch DW_HOME and DW_CONFIG; the
+# functions that reach the screen, the HUD, the network or the renderer are replaced by stand-ins.
 #
 # Why it exists: dw is bash 3.2 under set -u, and a function broken by an edit still passes bash -n
 # and shellcheck: a block pasted into cmd_say stopped every `dw say` with "src: unbound variable".
@@ -266,6 +266,332 @@ else
   fail "dw step starts a section (exit $code: $out)"
 fi
 rm -f "$DW_HOME/record_dir" "$DW_HOME/step"
+
+echo "== windows and focus"
+# dw's own gate: in_dw puts a stand-in in its place
+front_gate=$(sed -n '/^gate() {$/,/^}$/p' "$scratch/dwlib")
+
+# dw front with stand-ins for agent-desktop, the HUD and time; the gate, the Dock click and the rest are
+# dw's own. Every call is one line of $scratch/front-calls: "act ..." when it takes the focus (focus-window,
+# a Dock click, launch), "pause" for each wait of dw front's own. A case sets these, named DW_CHECK_FRONT_...:
+#   ACTS      the target is in front once that many calls took the focus
+#   SLOW      and only after a pause that follows them
+#   NO_ICON   TextEdit has no icon in the Dock (it has one otherwise, @e7; an element without a name is @e1)
+#   NO_CLICK  a click on an icon fails
+#   UNLISTED  the window is in no list; another one of TextEdit's is
+#   AT, USER  what the user does while call number AT runs (0: before the first one): stops, or types in the
+#             HUD. types-briefly: done by the time the gate looks again. types-anew, types-stops-late: the
+#             same, and in the pause the gate makes then they begin again, or press stop. types-and-quits: the
+#             HUD is gone, its typing flag is not
+# Then "$@"
+front_with_stand_ins() {
+  eval "$front_gate"
+  hud_alive() { [ "${DW_CHECK_FRONT_USER:-}" != types-and-quits ]; }
+  sleep() {
+    case "$1:${DW_CHECK_FRONT_USER:-}" in
+      # The gate waits a second at a time, and half a second once the user is done typing
+      1:types-briefly|1:types-anew|1:types-stops-late) rm -f "$DW_HOME/typing" ;;
+      0.5:types-anew) : > "$DW_HOME/typing" ;;
+      0.5:types-stops-late) echo on > "$BRIDGE/stop" ;;
+      1:*|0.5:*) ;;
+      *) front_call pause ;;
+    esac
+  }
+  # What the user does, once as many calls were made as DW_CHECK_FRONT_AT says. Counted here, without a
+  # process for it: every case below comes by at each call
+  front_user() {
+    local call seen=0
+    while IFS= read -r call; do seen=$((seen + 1)); done < "$scratch/front-calls"
+    [ "$seen" = "${DW_CHECK_FRONT_AT:-}" ] || return 0
+    if [ "$DW_CHECK_FRONT_USER" = stops ]; then echo on > "$BRIDGE/stop"; else : > "$DW_HOME/typing"; fi
+  }
+  front_call() {
+    printf '%s\n' "$1" >> "$scratch/front-calls"
+    front_user
+  }
+  ad() {
+    case "$1" in
+      focus-window|launch) front_call "act $*"; echo '{"ok":true}' ;;
+      click) front_call "act $*"; echo '{"ok":true}'; [ -z "${DW_CHECK_FRONT_NO_CLICK:-}" ] ;;
+      snapshot)
+        front_call snapshot
+        [ -n "${DW_CHECK_FRONT_NO_ICON:-}" ] || echo '{"data":[{"name":"","ref_id":"@e1"},{"name":"TextEdit","ref_id":"@e7"}]}' ;;
+      list-windows)
+        front_call list-windows
+        if [ -n "${DW_CHECK_FRONT_UNLISTED:-}" ]; then
+          echo '{"data":[{"id":"w-7","app_name":"TextEdit","bounds":{"height":500}}]}'
+        else
+          echo '{"data":[{"id":"w-7","app_name":"Terminal","bounds":{"height":500}},{"id":"w-42","app_name":"TextEdit","bounds":{"height":500}}]}'
+        fi ;;
+    esac
+  }
+  front_reached() {
+    local call acts=0 paused=0
+    while IFS= read -r call; do
+      case "$call" in
+        "act "*) acts=$((acts + 1)); paused=0 ;;
+        pause) paused=1 ;;
+      esac
+    done < "$scratch/front-calls"
+    [ "$acts" -ge "$DW_CHECK_FRONT_ACTS" ] && { [ -z "${DW_CHECK_FRONT_SLOW:-}" ] || [ "$paused" = 1 ]; }
+  }
+  is_focused() { front_call is_focused; front_reached; }
+  # Another window is in front until the target is
+  focused_brief() { if front_reached; then echo "w-42 TextEdit"; else echo "w-7 Terminal"; fi; }
+  rm -f "$DW_HOME/typing" "$BRIDGE/stop"
+  : > "$scratch/front-calls"
+  front_user
+  # The gate gives up after two of its seconds, which do not pass here
+  DW_GATE_WAIT=2 "$@"
+}
+
+# Put the calls of the last front_with_stand_ins that took the focus in $acts_made, each ended by ";"
+front_acts() {
+  local call
+  acts_made=""
+  while IFS= read -r call; do
+    case "$call" in "act "*) acts_made="$acts_made$call;" ;; esac
+  done < "$scratch/front-calls"
+}
+
+# Two cases for dw front with the arguments that follow WAY and ACTS. Nobody types: the calls that take the
+# focus are ACTS (the "act" lines of front_with_stand_ins, each ended by ";"), and they bring WAY to the front.
+# And the user begins to type (for long or briefly), or presses stop, before dw front's first call, during each
+# call and in each pause: it ends, also after its last step, and no later call takes the focus. Only a message
+# that is done while the gate waits at the start lets it go on. How often dw front looks (focus, Dock, windows)
+# and pauses is its own business.
+#
+# Value (coverage audit of /gstack-ship, the moment before the first call): protects=a user who already types, or
+# has pressed stop, when dw front starts keeps the focus; fails_when=dw front's own gate is dropped because each
+# step gives way by itself, or it no longer waits; why_new=the user acted during a call only, so no case had them
+# there before dw front; seam=none; no_claim=the HUD writing the typing and stop files (stand-ins write them)
+#
+# Value (review of /gstack-ship, the moments after the last step, and a user who types briefly): protects=a user
+# who types, or has pressed stop, is never answered with success or failure, and dw front ends for them, where
+# the gate would wait and go on; fails_when=the answer no longer gives way, or gate stands where yield_to_user
+# does; why_new=exit 0 was wanted there, and a user who types on ends both ways with 75; seam=none; no_claim=what
+# is in front on a real Mac while the user types
+check_front() {
+  local way="$1" acts="$2" call user at by_then wanted acts_wanted broken=""
+  local -a calls
+  shift 2
+  # Act: nobody types
+  in_dw front_with_stand_ins cmd_front "$@"
+  front_acts
+  # Assert
+  if [ "$code" = 0 ] && [ "$out" = "front: w-42 TextEdit" ] && [ "$acts_made" = "$acts" ]; then
+    pass "dw front brings $way to the front"
+  else
+    fail "dw front on $way (exit $code): $(tr '\n' ';' < "$scratch/front-calls") / $out"
+  fi
+  # The calls it made: during each of them, the user acts below
+  calls=()
+  while IFS= read -r call; do calls+=("$call"); done < "$scratch/front-calls"
+  for user in types stops types-briefly; do
+    by_then=""
+    for ((at = 0; at <= ${#calls[@]}; at++)); do
+      # Arrange: what took the focus by then, the call the user acts during included
+      if [ "$at" -gt 0 ] && [[ "${calls[at - 1]}" == "act "* ]]; then by_then="$by_then${calls[at - 1]};"; fi
+      wanted=75
+      acts_wanted=$by_then
+      case "$user:$at" in
+        stops:*) wanted=130 ;;
+        # The gate is still to come: it waits until they are done, and all the steps follow
+        types-briefly:0) wanted=0; acts_wanted=$acts ;;
+      esac
+      # Act
+      DW_CHECK_FRONT_AT=$at DW_CHECK_FRONT_USER=$user in_dw front_with_stand_ins cmd_front "$@"
+      front_acts
+      # Assert
+      if [ "$code" != "$wanted" ] || [ "$acts_made" != "$acts_wanted" ]; then
+        broken="$broken $user at call $at: exit $code, $(tr '\n' ';' < "$scratch/front-calls") /"
+      fi
+    done
+  done
+  if [ -z "$broken" ]; then
+    pass "dw front on $way ends, and takes the focus no more, once the user types (exit 75) or presses stop (exit 130), whenever that is"
+  else
+    fail "dw front on $way took the focus from the user, or went on:$broken"
+  fi
+}
+
+# Arrange: the window is on another desktop and its app is named (no list names the window, so only the name
+# given tells it). It comes to the front at the second retry
+DW_CHECK_FRONT_ACTS=4 DW_CHECK_FRONT_UNLISTED=1 check_front "a window on another desktop" \
+  "act focus-window --window-id w-42;act click @e7;act focus-window --window-id w-42;act focus-window --window-id w-42;" \
+  w-42 TextEdit
+# Arrange: such a window without its app's name, which dw front looks up. It comes at the first retry
+DW_CHECK_FRONT_ACTS=3 check_front "a window on another desktop, whose app it looks up," \
+  "act focus-window --window-id w-42;act click @e7;act focus-window --window-id w-42;" \
+  w-42
+# Arrange: a window on this desktop, which the first try brings to the front
+# Value (coverage audit of /gstack-ship): protects=a window that the first try brings to the front gets no Dock
+# click and no retry; fails_when=the Dock click or the retries run although the window is in front;
+# why_new=every other window needs the Dock or a retry; seam=none; no_claim=what a needless Dock click does on a
+# real desktop
+DW_CHECK_FRONT_ACTS=1 check_front "a window on this desktop" \
+  "act focus-window --window-id w-42;" \
+  w-42 TextEdit
+# Arrange: a window in no list, so dw front cannot tell its app. It comes to the front at the first retry
+# Value (coverage audit of /gstack-ship): protects=dw front clicks nothing in the Dock for a window whose app it
+# cannot tell, and still tries again; fails_when=the empty name is looked up in the Dock, whose elements without
+# a name match it, or another window's app is taken for it; why_new=every other window names or finds its app;
+# seam=none; no_claim=which Dock elements have no name on a real Mac
+DW_CHECK_FRONT_ACTS=2 DW_CHECK_FRONT_UNLISTED=1 check_front "a window whose app it cannot tell" \
+  "act focus-window --window-id w-42;act focus-window --window-id w-42;" \
+  w-42
+# Arrange: a window on another desktop, and its app's icon cannot be clicked. It comes at the first retry
+# Value (coverage audit of /gstack-ship): protects=dw front still tries a window again, giving way first, when
+# its app's Dock icon cannot be clicked; fails_when=a failed dock_click ends the window's way (|| return, || die);
+# why_new=every window case clicked an icon; seam=none; no_claim=that a retry can reach a window on another
+# desktop without the click (the stand-in counts the tries)
+DW_CHECK_FRONT_ACTS=3 DW_CHECK_FRONT_NO_CLICK=1 check_front "a window whose app's Dock icon cannot be clicked" \
+  "act focus-window --window-id w-42;act click @e7;act focus-window --window-id w-42;" \
+  w-42 TextEdit
+# Arrange: an app that is not in front, with an icon in the Dock. It takes a moment to come
+DW_CHECK_FRONT_ACTS=1 DW_CHECK_FRONT_SLOW=1 check_front "an app in the Dock" \
+  "act click @e7;" \
+  TextEdit
+# Arrange: an app that is in front already
+# Value (coverage audit of /gstack-ship): protects=dw front on the app in front takes the focus from nobody;
+# fails_when=the Dock click or the launch runs although the app is in front; why_new=every other app starts with
+# another one in front; seam=none; no_claim=what a Dock click does to an app in front
+DW_CHECK_FRONT_ACTS=0 check_front "an app already in front" \
+  "" \
+  TextEdit
+# Arrange: an app that is not in front, without an icon in the Dock. It takes a moment to come
+DW_CHECK_FRONT_ACTS=1 DW_CHECK_FRONT_SLOW=1 DW_CHECK_FRONT_NO_ICON=1 check_front "an app it has to launch" \
+  "act launch TextEdit --activate;" \
+  TextEdit
+# Arrange: an app that is not in front, whose Dock icon cannot be clicked (agent-desktop refuses it, say)
+# Value (coverage audit of /gstack-ship): protects=an app whose Dock icon cannot be clicked is launched, giving way
+# again before that; fails_when=dock_click loses the click's exit status (a line after it), or a failed click leads
+# to the launch without giving way; why_new=every click of these cases succeeded; seam=none; no_claim=when and why
+# agent-desktop refuses a click (the stand-in fails it)
+DW_CHECK_FRONT_ACTS=2 DW_CHECK_FRONT_SLOW=1 DW_CHECK_FRONT_NO_CLICK=1 check_front "an app whose Dock icon cannot be clicked" \
+  "act click @e7;act launch TextEdit --activate;" \
+  TextEdit
+
+# Arrange: an app, then a window, that never comes to the front
+# Value (coverage audit of /gstack-ship): protects=dw front exits 1 and names what is in front instead when the
+# target does not come there; fails_when=the last focus check is dropped, or its failure no longer ends dw front
+# with 1; why_new=every case above brings its target to the front; seam=none; no_claim=how long dw front tries,
+# and what agent-desktop reports as focused (stand-ins)
+for target in TextEdit w-42; do
+  # Act
+  DW_CHECK_FRONT_ACTS=99 in_dw front_with_stand_ins cmd_front "$target"
+  # Assert
+  if [ "$code" = 1 ] && [ "$out" = "dw: could not bring $target to the front (focused: w-7 Terminal)" ]; then
+    pass "dw front fails when $target does not come to the front, and says what is there instead"
+  else
+    fail "dw front on $target, which never comes to the front (exit $code): $(tr '\n' ';' < "$scratch/front-calls") / $out"
+  fi
+done
+
+# Arrange: that window again, and the user begins to type in the last pause dw front makes for it
+# Value (review of /gstack-ship): protects=dw front gives way before its last try as before its first one;
+# fails_when=it gives way in the first retries only; why_new=every window above is in front by the second retry;
+# seam=none; no_claim=how many tries it makes
+front_acts
+every_act=$acts_made
+last_pause=$(grep -n '^pause$' "$scratch/front-calls" | tail -n 1 | cut -d: -f1)
+# Act
+DW_CHECK_FRONT_ACTS=99 DW_CHECK_FRONT_AT=$last_pause DW_CHECK_FRONT_USER=types in_dw front_with_stand_ins cmd_front w-42
+front_acts
+# Assert: everything but its last try
+if [ "$code" = 75 ] && [ "${acts_made}act focus-window --window-id w-42;" = "$every_act" ]; then
+  pass "dw front gives way before its last try too"
+else
+  fail "dw front, the user typing in its last pause (exit $code): $(tr '\n' ';' < "$scratch/front-calls") / $out"
+fi
+
+# Arrange: an app that never comes to the front, and the user types briefly in the first pause dw front makes for it
+# Value (review of /gstack-ship): protects=dw front stops waiting for an app as soon as the user types; fails_when=it
+# looks on (ten times) and gives way at the end only, or lets the gate wait and looks on; why_new=every app above is
+# in front after its first pause; seam=none; no_claim=how long it waits for an app when nobody types
+DW_CHECK_FRONT_ACTS=99 in_dw front_with_stand_ins cmd_front TextEdit
+first_pause=$(grep -n '^pause$' "$scratch/front-calls" | head -n 1 | cut -d: -f1)
+# Act
+DW_CHECK_FRONT_ACTS=99 DW_CHECK_FRONT_AT=$first_pause DW_CHECK_FRONT_USER=types-briefly in_dw front_with_stand_ins cmd_front TextEdit
+# Assert: that pause is its last one
+if [ "$code" = 75 ] && [ "$(grep -c '^pause$' "$scratch/front-calls")" = 1 ]; then
+  pass "dw front stops waiting for an app when the user begins to type"
+else
+  fail "dw front, the user typing while it waits for an app (exit $code): $(tr '\n' ';' < "$scratch/front-calls") / $out"
+fi
+
+# Arrange: an app, then a window, that never comes, and the user begins to type, or presses stop, in the last look
+# Value (review of /gstack-ship): protects=a target that did not come while the user typed is not reported as a
+# failure of dw front, and a stop ends it as a stop; fails_when=it gives way before success only, so the user's
+# moment ends as exit 1; why_new=every target of check_front comes to the front; seam=none; no_claim=what is in front
+# on a real Mac while the user types
+for target in TextEdit w-42; do
+  DW_CHECK_FRONT_ACTS=99 in_dw front_with_stand_ins cmd_front "$target"
+  last_call=$(grep -c '' "$scratch/front-calls")
+  for moment in "types 75" "stops 130"; do
+    # Act
+    DW_CHECK_FRONT_ACTS=99 DW_CHECK_FRONT_AT=$last_call DW_CHECK_FRONT_USER="${moment% *}" in_dw front_with_stand_ins cmd_front "$target"
+    # Assert
+    if [ "$code" = "${moment#* }" ]; then
+      pass "dw front on $target, which never comes, ends with ${moment#* } when the user ${moment% *} during its last look"
+    else
+      fail "dw front on $target, the user ${moment% *} during its last look (exit $code): $out"
+    fi
+  done
+done
+
+# Arrange: the user begins to type during dw front's first call
+# Value (review of /gstack-ship): protects=the agent is told why dw front ended, and what to do before it goes on;
+# fails_when=the line goes, or sends the agent on without the user's message; why_new=the cases above look at the
+# exit status only; seam=none; no_claim=what the agent makes of it
+# Act
+DW_CHECK_FRONT_ACTS=4 DW_CHECK_FRONT_AT=1 DW_CHECK_FRONT_USER=types in_dw front_with_stand_ins cmd_front w-42 TextEdit
+# Assert
+if [ "$code" = 75 ] && [ "$out" = "✍️ the user has begun to type a message in the HUD, so this ends here: do nothing else; run 'dw gate' to wait for them, and read the message before you go on" ]; then
+  pass "dw front says why it ends when the user begins to type, and what to do next (exit 75)"
+else
+  fail "dw front's words to the agent when the user begins to type (exit $code): $out"
+fi
+
+# Arrange: the user types when dw front starts, and is done when the gate looks again
+# Act
+DW_CHECK_FRONT_ACTS=4 DW_CHECK_FRONT_AT=0 DW_CHECK_FRONT_USER=types-briefly in_dw front_with_stand_ins cmd_front w-42 TextEdit
+# Assert
+if [ "$code" = 0 ] && [ "$out" = $'✍️ the user is typing a message in the HUD: waiting\n▶ resumed\nfront: w-42 TextEdit' ]; then
+  pass "dw front waits for a user who types when it starts, then goes on"
+else
+  fail "dw front started while the user types (exit $code): $(tr '\n' ';' < "$scratch/front-calls") / $out"
+fi
+
+# Arrange: the same, and in the half second the gate leaves them then they begin again, or press stop
+# Value (review of /gstack-ship): protects=dw front leaves the focus with a user who begins again, or presses stop,
+# in the pause after they were done; fails_when=its first step no longer gives way because the gate was just asked;
+# why_new=nothing happens in that pause anywhere else; seam=none; no_claim=how long the pause is
+for moment in "types-anew 75" "types-stops-late 130"; do
+  # Act
+  DW_CHECK_FRONT_ACTS=4 DW_CHECK_FRONT_AT=0 DW_CHECK_FRONT_USER="${moment% *}" in_dw front_with_stand_ins cmd_front w-42 TextEdit
+  front_acts
+  # Assert
+  if [ "$code" = "${moment#* }" ] && [ -z "$acts_made" ]; then
+    pass "dw front sees what the user does right after the gate let it through (${moment% *}: exit ${moment#* })"
+  else
+    fail "dw front, ${moment% *} in the pause after the user was done (exit $code): $(tr '\n' ';' < "$scratch/front-calls") / $out"
+  fi
+done
+
+# Arrange: the HUD is quit with a draft open during dw front's first call, and its typing flag stays
+# Value (coverage audit of /gstack-ship): protects=a typing flag left by a HUD that is gone does not end dw front;
+# fails_when=it no longer asks whether the HUD lives; why_new=the HUD lives everywhere else; seam=none;
+# no_claim=how a gone HUD is told from a live one (kill -0 on its pid)
+# Act
+DW_CHECK_FRONT_ACTS=4 DW_CHECK_FRONT_AT=1 DW_CHECK_FRONT_USER=types-and-quits in_dw front_with_stand_ins cmd_front w-42 TextEdit
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "front: w-42 TextEdit" ]; then
+  pass "dw front does not give way to the draft of a HUD that is gone"
+else
+  fail "dw front with the typing flag of a HUD that is gone (exit $code): $(tr '\n' ';' < "$scratch/front-calls") / $out"
+fi
+rm -f "$scratch/front-calls" "$DW_HOME/activity-action" "$DW_HOME/typing" "$DW_HOME/bridge/stop"
 
 echo "== records"
 dir="$RECORDS/hundred"

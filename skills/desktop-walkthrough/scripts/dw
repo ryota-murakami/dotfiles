@@ -125,6 +125,22 @@ gate() {
   return 0
 }
 
+# Give way to the user in the middle of a command: end it when they have begun to type a message in the HUD
+# (exit 75) or pressed stop (exit 130).
+# Why: gate() asks once, before a command starts. dw front then works on for about 10 s when the window does
+# not come to the front, and a user who began to type meanwhile lost the focus to its next step. It ends where
+# gate() waits: what they write may change what the agent is to do, and the agent reads it only once the
+# command is over. Called by cmd_front and dock_click right before each step that takes the focus, and by
+# cmd_front while it waits for an app and before it answers.
+yield_to_user() {
+  if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
+  # As in gate(): a flag left by a HUD that is gone is stale
+  if hud_alive && [ -f "$DW_HOME/typing" ]; then
+    echo "✍️ the user has begun to type a message in the HUD, so this ends here: do nothing else; run 'dw gate' to wait for them, and read the message before you go on" >&2
+    exit 75
+  fi
+}
+
 # The agent CLI can restart under the same session (model or effort change, update) with a new pid.
 # Record the current one so the HUD follows it instead of quitting with the old process.
 note_owner() {
@@ -1105,17 +1121,23 @@ cmd_windows() {
     "\(.id)\t\(.app_name)\t\(if .is_focused then "FOCUSED" else "-" end)\t\(if .visible then "visible" else "other-desktop/hidden" end)\t\(.title[0:70])"'
 }
 
-# Click an app's Dock icon: the way a person switches to an app whose window sits on another desktop
+# Click an app's Dock icon: the way a person switches to an app whose window sits on another desktop.
+# Fails when the Dock shows no such icon, or when the click fails. Called by cmd_front.
 dock_click() {
   local ref
   ref=$(ad snapshot --surface dock -i --compact 2>/dev/null | jq -r --arg a "$1" '[.. | objects | select(.name? == $a) | .ref_id][0] // empty')
-  [ -n "$ref" ] && ad click "$ref" >/dev/null 2>&1
+  [ -n "$ref" ] || return 1
+  # Finding the icon takes time of its own: give way after it, right before the click
+  yield_to_user
+  ad click "$ref" >/dev/null 2>&1
 }
 
 cmd_front() {
-  local target="${1:?usage: dw front <w-ID|App> [App]}" app="${2:-}" i
+  local target="${1:?usage: dw front <w-ID|App> [App]}" app="${2:-}" i front=""
   gate; mark_action
+  # Each step below that takes the focus gives way first: the user may have begun to type meanwhile
   if [[ "$target" == w-* ]]; then
+    yield_to_user
     ad focus-window --window-id "$target" >/dev/null 2>&1
     if ! is_focused "$target"; then
       # A window on another desktop is not reachable by id: switch desktops through the Dock first
@@ -1123,15 +1145,19 @@ cmd_front() {
       [ -n "$app" ] && dock_click "$app"
       for i in 1 2 3 4 5 6 7 8; do
         sleep 0.4
+        yield_to_user
         ad focus-window --window-id "$target" >/dev/null 2>&1
         is_focused "$target" && break
       done
     fi
   elif ! is_focused "$target"; then
-    dock_click "$target" || ad launch "$target" --activate >/dev/null 2>&1
-    for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; is_focused "$target" && break; done
+    dock_click "$target" || { yield_to_user; ad launch "$target" --activate >/dev/null 2>&1; }
+    for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; is_focused "$target" && break; yield_to_user; done
   fi
-  is_focused "$target" || die "could not bring $target to the front (focused: $(focused_brief))"
+  # So does the answer: while the user types, the HUD is in front, and a target that is not there failed at nothing
+  is_focused "$target" && front=1
+  yield_to_user
+  [ -n "$front" ] || die "could not bring $target to the front (focused: $(focused_brief))"
   echo "front: $(focused_brief)"
 }
 
