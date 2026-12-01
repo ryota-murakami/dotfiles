@@ -1,0 +1,6 @@
+# Deny by default: this repository is public, and ~/.gbrain holds the brain itself.
+# ~/.gbrain must stay a real folder (gbrain refuses every write through a symlinked home),
+# so only the files below live here and ~/.gbrain links to each of them.
+/*
+!/.gitignore
+!/env

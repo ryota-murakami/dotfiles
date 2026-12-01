@@ -1,0 +1,6 @@
+# Environment of the GBrain server. ~/.gbrain/env links here, and ~/.gbrain/serve/gbrain-serve.sh
+# sources it with bash when launchd starts the server.
+# This repository is public: never write a key here, read it at start-up instead.
+# fish holds the key, and launchd's bash never reads fish's config.
+# setup.sh skips this folder. On a new Mac, after `gbrain init`: ln -s ~/dotfiles/.gbrain/env ~/.gbrain/env
+export OPENAI_API_KEY="$(/opt/homebrew/bin/fish -c 'printf %s $OPENAI_API_KEY')"

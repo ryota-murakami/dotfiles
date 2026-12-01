@@ -44,7 +44,7 @@ show_help() {
     echo ""
     echo -e "    3. ${CYAN}Symlinks${RESET_COLOR}"
     echo "       - Create symlinks from ~/dotfiles/.??* to ~/"
-    echo "       - Excludes: .git, .DS_Store"
+    echo "       - Excludes: .git, .DS_Store, .gbrain"
     echo ""
     echo -e "    4. ${CYAN}Fish Shell${RESET_COLOR}"
     echo "       - Add fish to /etc/shells (requires sudo)"
@@ -182,6 +182,8 @@ do
     [[ "$f" =~ ^[^\.].* ]] && continue
     [[ "$f" == ".git" ]] && continue
     [[ "$f" == ".DS_Store" ]] && continue
+    # ~/.gbrain must stay a real folder: gbrain refuses every write through a symlinked home
+    [[ "$f" == ".gbrain" ]] && continue
 
     if [ -e "$HOME/$f" ]; then
         if $DRY_RUN; then
