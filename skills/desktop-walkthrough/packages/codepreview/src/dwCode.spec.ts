@@ -462,25 +462,29 @@ describe('the numbers the HUD sizes the panel by, as the stylesheet states them'
     expect(row['white-space']).toBe('pre')
   })
 
-  // Value: protects=the note row is 20 px high and stays at the top of the view while the code
-  // scrolls, opaque, over the number cells; fails_when=it loses its height, its stickiness,
-  // its background (code would show through) or its place above the sticky number cells;
-  // no_claim=that it stays in a web view (headless Chromium and Playwright's WebKit, run by hand
-  // outside this suite, kept it at the top; the HUD's own web view was not tried)
-  test('the note row is 20px high, sticky at the top, opaque and above the number cells', () => {
+  // Value: protects=the note row is 20 px high and stays across the top of the view while the code
+  // scrolls, down or sideways, opaque, over the number cells, and the rows start 20 px lower to
+  // leave it its place; fails_when=it loses its height, its fixed place from the view's left edge
+  // to its right one, its background (code would show through), its place above the sticky number
+  // cells, or the rows' 20 px for it; no_claim=that it stays in a web view (headless Chromium and
+  // the HUD's own web view, tried by hand outside this suite, kept it in place with the code
+  // scrolled sideways)
+  test('the note row is 20px high, fixed across the top, opaque and above the number cells, and the rows start under it', () => {
     // Arrange: the page's stylesheet
 
     // Act
     const note = declarationsOf(css, '#note')
     const num = declarationsOf(css, '.num')
+    const rowsUnderNote = declarationsOf(css, '#note + #rows')
 
     // Assert
-    expect(note['position']).toBe('sticky')
-    expect(note['top']).toBe('0')
+    expect(note['position']).toBe('fixed')
+    expect([note['top'], note['left'], note['right']]).toEqual(['0', '0', '0'])
     expect(note['height']).toBe('20px')
     expect(note['box-sizing']).toBe('border-box')
     expect(note['background']).toBe('#161b22')
     expect(Number(note['z-index'])).toBeGreaterThan(Number(num['z-index']))
+    expect(rowsUnderNote['margin-top']).toBe('20px')
   })
 
   // Value: protects=a notice is two rows of 20 px in the system font, the first at full strength and

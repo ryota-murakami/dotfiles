@@ -58,14 +58,17 @@
   .notice-title { color: #e6edf3; }
   .notice-hint { color: #8b949e; }
 
-  /* The note: one row above the code that stays while the code scrolls. Opaque, over the number cells */
+  /* The note: one row above the code that stays while the code scrolls, down or sideways. Opaque,
+     over the number cells. It is out of the flow, so the rows leave it its 20px */
   #note {
-    position: sticky; top: 0; z-index: 2; box-sizing: border-box; height: 20px; padding: 0 14px;
+    position: fixed; top: 0; left: 0; right: 0; z-index: 3; box-sizing: border-box; height: 20px; padding: 0 14px;
     background: #161b22; box-shadow: 0 1px 0 rgba(240, 246, 252, .1); color: #e3b341;
     font: 13px/20px -apple-system, "Hiragino Sans", sans-serif;
     white-space: pre; overflow: hidden; text-overflow: ellipsis;
     -webkit-user-select: none; user-select: none;
   }
+
+  #note + #rows { margin-top: 20px; }
 
   /* System setting "Increase contrast": the dimmed texts at full strength */
   @media (prefers-contrast: more) {
