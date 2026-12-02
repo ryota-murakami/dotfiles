@@ -59,3 +59,5 @@ tours
 # by claude-monitor https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor
 usage_tracking2.json
 wallaby.js
+
+**/.claude/settings.local.json
