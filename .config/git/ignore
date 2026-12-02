@@ -5,3 +5,5 @@
 **/.claude/settings.local.json
 **/.cursor/.agent-tools
 **/.cursor/.agent-notes
+
+**/.claude/.cc-writes/
