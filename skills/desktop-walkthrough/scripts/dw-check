@@ -2427,9 +2427,10 @@ echo "== explain_code: the code the links of a page point at"
 # real one no configuration of the user's and no GIT_* variable. gh is a script that answers as the contents
 # API would from the files under $cw/gh-root, or ends, hangs or fails as a case says; every call is a line of
 # $cw/gh-calls (GH_PROMPT_DISABLED, the lock's state, the arguments). Both come first on PATH for the dw
-# functions of these cases only (dw_in), and no case reaches the network or runs git fetch: the remote URLs
-# of the scratch repositories are configuration, nothing more. The pages are shown by no HUD: in_dw's stand-ins
-# stay, and a case that needs the render confirmed says so
+# functions of these cases only (dw_in), and no case reaches the network: the remote URLs of the scratch
+# repositories are configuration, nothing more, but for the clone made with a filter (explain_code_cases_gh),
+# whose remote is a scratch repository on this disk that git can fetch from: that case is about git not doing
+# so. The pages are shown by no HUD: in_dw's stand-ins stay, and a case that needs the render confirmed says so
 cw="$scratch/code"
 mkdir -p "$cw/bin" "$cw/tmp" "$cw/gh-root" "$cw/work" "$cw/files"
 cat > "$cw/bin/git" <<'EOF'
@@ -2540,6 +2541,8 @@ link_page() {
 index_field() { jq -r --arg key "$1" --arg field "$2" '.files[$key][$field] // empty' "$DW_HOME/explain/code/index.json" 2>/dev/null; }
 # The keys of that index, one per line, sorted
 index_keys() { jq -r '.files | keys[]' "$DW_HOME/explain/code/index.json" 2>/dev/null; }
+# How many objects of the commit COMMIT the clone in DIR does not hold (asking this never fetches one)
+objects_lacking() { gitx -C "$1" rev-list --objects --missing=print "$2" 2>/dev/null | grep -c '^?'; }
 # How many lines a file has; the permission bits of a path
 lines_of() { grep -c '' "$1" 2>/dev/null; }
 mode_of() { /usr/bin/stat -f %Lp "$1" 2>/dev/null; }
@@ -2786,7 +2789,7 @@ explain_code_cases_clone() {
 
 # A3, A4, A9: the file from gh, what each kind of file is, a path written with escapes
 explain_code_cases_gh() {
-  local gh_endpoint="" git_blobs
+  local gh_endpoint="" git_blobs lacking_made lacking_before lacking_after
 
   # Value: protects=a file with no clone, or in a clone that lacks the commit, is read with gh (the contents API, prompts
   #   off, the path and the ref percent-encoded) and kept as source gh; with neither a clone nor gh the entry is unread,
@@ -2851,6 +2854,54 @@ explain_code_cases_gh() {
     else
       fail "no clone, no gh (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300)"
     fi
+  fi
+
+  # Value: protects=a clone made with a filter (git clone --filter=blob:none), which holds a commit without all its files, is
+  #   not made to fetch one: nothing arrives in it, a file it lacks is read through gh, a file it holds is still read from
+  #   it, a folder is told from its own listing, and a path gh answers 404 for is unread, never missing;
+  #   fails_when=dw's git may fetch (GIT_NO_LAZY_FETCH and GIT_ALLOW_PROTOCOL are not set for it: git then brings the file
+  #   from the clone's remote, with no time limit), a file the clone lacks is reported as not in the commit, or such a clone
+  #   is no longer read at all;
+  #   why_new=every other clone of these cases holds all its files, so git had nothing to fetch in any of them;
+  #   seam=PATH: the git wrapper, on a clone made with --filter=blob:none from a scratch repository on this disk, which git
+  #   can really fetch from (the arrangement fetches one file that way and counts it), and the gh stand-in script;
+  #   explain_code is called directly;
+  #   no_claim=a git older than 2.44, which does not know GIT_NO_LAZY_FETCH (GIT_ALLOW_PROTOCOL alone has to stop it,
+  #   and that was tried by hand only), a remote that asks for a credential or never answers, and a clone made with a
+  #   tree filter (it goes the same way, to gh);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; here
+  #   it could fetch from the scratch remote, and the case counts what arrived); the gh script (answers from files: not
+  #   GitHub, not the real gh); in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and sleep
+  #   (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: a remote on this disk that serves a filtered clone, the clone beside a repository, one file fetched into
+  # it (git can fetch from this remote: the count of what the clone lacks drops by one), and gh serving the commit
+  ws="$cw/filtered"
+  rm -rf "$ws"
+  mkdir -p "$ws/remote/acme"
+  cp -R "$cw/work/app" "$ws/app"
+  gitx clone -q --bare "$shop" "$ws/remote/acme/shop.git"
+  gitx -C "$ws/remote/acme/shop.git" config uploadpack.allowFilter true
+  gitx -C "$ws/remote/acme/shop.git" config uploadpack.allowAnySHA1InWant true
+  gitx clone -q --filter=blob:none --no-checkout "file://$ws/remote/acme/shop.git" "$ws/shop" > /dev/null 2>&1
+  lacking_made=$(objects_lacking "$ws/shop" "$commit")
+  gitx -C "$ws/shop" cat-file blob "$commit:src/b.ts" > /dev/null 2>&1
+  lacking_before=$(objects_lacking "$ws/shop" "$commit")
+  ln -s "$cw/files" "$cw/gh-root/acme/shop/$commit"
+  fresh_state
+  link_page "$cw/page.md" "$C/src/a.ts#L1" "$C/src/b.ts#L1" "$C/missing.ts#L1" "$C/src/dir"
+  # Act
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  # Assert: the clone lacks what it lacked, and each link has the status and the source of what the clone could give
+  lacking_after=$(objects_lacking "$ws/shop" "$commit")
+  rm -f "$cw/gh-root/acme/shop/$commit"
+  result="$(statuses_of "acme/shop@$commit:" src/a.ts src/b.ts missing.ts src/dir)$(index_field "acme/shop@$commit:src/a.ts" source)/$(index_field "acme/shop@$commit:src/b.ts" source)"
+  if [ "$lacking_made" -gt 1 ] && [ "$lacking_before" = "$((lacking_made - 1))" ] && [ "$lacking_after" = "$lacking_before" ] \
+    && [ "$result" = "src/a.ts=ok src/b.ts=ok missing.ts=unread src/dir=not-a-file gh/clone" ] \
+    && cmp -s "$cw/files/src/a.ts" "$DW_HOME/explain/code/files/$(index_field "acme/shop@$commit:src/a.ts" file)" \
+    && [ "$(cut -f4 "$cw/gh-calls" | tr '\n' ' ')" = "repos/acme/shop/contents/src/a.ts?ref=$commit repos/acme/shop/contents/missing.ts?ref=$commit " ]; then
+    pass "a clone made with a filter is not made to fetch: what it lacks is read through gh, what it holds from it, and nothing arrives in it"
+  else
+    fail "clone made with a filter: objects it lacked when made $lacking_made, before $lacking_before, after $lacking_after; $result / gh: $(cut -f4 "$cw/gh-calls" | tr '\n' ' ')"
   fi
 
   # Value: protects=each kind of file is told from the others, from a clone and from gh: a path that is no file, a folder, a

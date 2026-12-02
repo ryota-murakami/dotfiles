@@ -1776,11 +1776,21 @@ code_limited() {
     exit($status & 127 ? 128 + ($status & 127) : $status >> 8);' "$@"
 }
 
-# git in the folder DIR (the clone, or the current folder), its errors dropped and its standard input empty
+# git in the folder DIR (the clone, or the current folder), its errors dropped and its standard input empty.
+# It reads what the folder holds and fetches nothing: a clone made with a filter (git clone --filter=blob:none)
+# holds commits without all their files, and git would bring a file it is asked about from the clone's remote,
+# with no time limit and maybe a question on the terminal. GIT_NO_LAZY_FETCH stops that (git 2.44 and later);
+# GIT_ALLOW_PROTOCOL=none names no transport git may use, which stops a git that does not know the first
 code_git() {
   local dir="$1"
   shift
-  git -C "$dir" "$@" 2>/dev/null </dev/null
+  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none git -C "$dir" "$@" 2>/dev/null </dev/null
+}
+
+# Whether the clone in FOLDER was made with a filter: git records the remote that holds the rest as
+# remote.<name>.promisor (extensions.partialclone is the older way to record it). Called by code_read
+code_filtered() {
+  [ -n "$(code_git "$1" config --get-regexp '^(extensions\.partialclone|remote\..*\.promisor)$')" ]
 }
 
 # Whether the remote URL of a clone (an origin as git@work:acme/shop.git, https://github.com/Acme/Shop.git
@@ -1947,7 +1957,9 @@ code_read_gh() {
 # (see explain_code), CODE_REASON for all but ok, and for ok CODE_SOURCE (clone or gh), CODE_BYTES and
 # CODE_LINES, the bytes being in "$CODE_WORK/bytes". The clone is asked for the commit (git cat-file -e),
 # then the path (-t: missing when it fails, not-a-file when it is no blob), its size (-s) and the blob;
-# one that lacks the commit, or cannot give the blob, leaves the file to gh. Nothing is fetched. Called by explain_code
+# one that lacks the commit, or cannot give the blob, leaves the file to gh. Nothing is fetched (code_git):
+# a clone made with a filter that does not hold the path leaves it to gh too, since git then cannot tell
+# a path that is not in the commit from one whose bytes are not in the clone. Called by explain_code
 code_read() {
   local owner="$1" repo="$2" ref="$3" path="$4" bytes="$CODE_WORK/bytes" clone type size
   CODE_STATUS=""; CODE_REASON=""; CODE_SOURCE=""; CODE_BYTES=0; CODE_LINES=0
@@ -1955,6 +1967,10 @@ code_read() {
   clone=$(code_clone_of "$owner" "$repo")
   if [ -n "$clone" ] && code_git "$clone" cat-file -e "${ref}^{commit}"; then
     if ! type=$(code_git "$clone" cat-file -t "${ref}:${path}"); then
+      if code_filtered "$clone"; then
+        code_read_gh "$owner" "$repo" "$ref" "$path"
+        return 0
+      fi
       CODE_STATUS=missing; CODE_REASON="the path is not in that commit"; return 0
     fi
     if [ "$type" != blob ]; then
