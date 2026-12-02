@@ -16,5 +16,8 @@
   "packageManager": "pnpm@12.21.0",
   "dependencies": {
     "prettier": "^3.5.3"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0"
   }
 }

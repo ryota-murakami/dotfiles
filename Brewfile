@@ -149,6 +149,8 @@ brew "jq"
 brew "kibi"
 # Pager program similar to more
 brew "less"
+# Git hooks manager
+brew "lefthook"
 # Library to render SVG files using Cairo
 brew "librsvg"
 # Clone of ls with colorful output, file type icons, and more

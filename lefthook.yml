@@ -1,0 +1,7 @@
+# Git hooks for this repository. `lefthook install` wires them into .git/hooks.
+# commit-msg blocks a subject that is not `[target] summary :green_apple:`.
+commit-msg:
+  commands:
+    commitlint:
+      # Git may start the hook with a short PATH. vite-plus (Brewfile) provides node.
+      run: export PATH="$HOME/.vite-plus/bin:/opt/homebrew/bin:$PATH"; node ./node_modules/@commitlint/cli/cli.js --edit {1}

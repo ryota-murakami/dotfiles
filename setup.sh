@@ -213,9 +213,31 @@ fi
 #=========================================================
 # Git hooks of this repository (it is public)
 #=========================================================
-# commit-msg requires the " :green_apple:" subject suffix; pre-push scans what is pushed for secrets
-echo -e "${GREEN}Linking this repository's git hooks...${RESET_COLOR}"
-run_cmd ln -sfn ../../githooks/commit-msg "$HOME/dotfiles/.git/hooks/commit-msg"
+# commit-msg: lefthook runs commitlint ([target] summary :green_apple:); pre-push scans secrets
+# Install commitlint first. The hook rejects every commit when its CLI is missing.
+echo -e "${GREEN}Installing git hooks...${RESET_COLOR}"
+COMMITLINT_READY=0
+if command -v pnpm >/dev/null 2>&1; then
+    if (cd "$HOME/dotfiles" && run_cmd pnpm install --frozen-lockfile); then
+        # A dry run does not install packages, so the CLI file is not required then.
+        if $DRY_RUN || [ -f "$HOME/dotfiles/node_modules/@commitlint/cli/cli.js" ]; then
+            COMMITLINT_READY=1
+        else
+            echo -e "${YELLOW}Skipped the commit-msg hook: commitlint did not install, so the hook would block every commit${RESET_COLOR}"
+        fi
+    else
+        echo -e "${YELLOW}Skipped the commit-msg hook: pnpm install failed, so the hook would block every commit${RESET_COLOR}"
+    fi
+else
+    echo -e "${YELLOW}Skipped commitlint install: pnpm is required for the commit-msg hook${RESET_COLOR}"
+fi
+if [ "$COMMITLINT_READY" -eq 1 ]; then
+    if command -v lefthook >/dev/null 2>&1; then
+        (cd "$HOME/dotfiles" && run_cmd lefthook install)
+    else
+        echo -e "${YELLOW}Skipped the commit-msg hook: lefthook is in the Brewfile; after it is installed, run 'lefthook install' in ~/dotfiles${RESET_COLOR}"
+    fi
+fi
 if [ -f "$HOME/gstack/bin/gstack-redact" ] && command -v bun >/dev/null 2>&1; then
     (cd "$HOME/dotfiles" && run_cmd bun "$HOME/gstack/bin/gstack-redact" install-prepush-hook)
 else
