@@ -32,3 +32,10 @@
 ## コードのリンクではないもの
 
 - [プルリクエスト](https://github.com/acme/shop/pull/12)
+
+## 取り込んだはずのコードを読めないリンク
+
+- [ファイルがない](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/status/ok-file-gone.ts#L1)
+- [ファイルが空](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/status/ok-file-empty.ts#L1)
+- [1 MB を超えた](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/status/ok-file-over-limit.ts#L1)
+- [UTF-8 ではない](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/status/ok-file-not-utf8.ts#L1)

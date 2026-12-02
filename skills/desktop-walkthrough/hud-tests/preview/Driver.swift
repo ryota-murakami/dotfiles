@@ -53,12 +53,17 @@ struct FixtureLink {
 }
 
 /// The links of the two fixture pages. Board.tsx has 581 rows and Card.tsx 40
-/// (scripts/hud-preview-check writes both); the files under `src/status/` have the status of their name.
+/// (scripts/hud-preview-check writes both); the files under `src/status/` have the status of their
+/// name, and those named `ok-file-…` an entry that says ok for a file the HUD cannot read.
 enum Fixture {
     static let commit = "0123456789abcdef0123456789abcdef01234567"
     // Page 1
     static let board = FixtureLink(href: "src/board/Board.tsx#L289-L307", path: "src/board/Board.tsx", lines: 289...307)
     static let card = FixtureLink(href: "src/board/Card.tsx#L12", path: "src/board/Card.tsx", lines: 12...12)
+    /// The link to Board.tsx that names no lines. No other link of the page ends in `Board.tsx`.
+    static let withoutLines = FixtureLink(href: "src/board/Board.tsx", path: "src/board/Board.tsx", lines: nil)
+    /// The link to rows 600 to 620 of Board.tsx, which has 581.
+    static let pastTheEnd = FixtureLink(href: "src/board/Board.tsx#L600-L620", path: "src/board/Board.tsx", lines: 600...620)
     /// Six links to three rows each of Board.tsx: 10, 50, 90, 130, 170 and 210.
     static let pins = [10, 50, 90, 130, 170, 210].map {
         FixtureLink(href: "src/board/Board.tsx#L\($0)-L\($0 + 2)", path: "src/board/Board.tsx", lines: $0...($0 + 2))

@@ -85,6 +85,10 @@ final class PreviewCheck {
         opensNoSecondCopy()
         followsAgainWhenUnpinned()
         hasEvenHeaderButtons()
+        opensOnTheEdgesOfAFile()
+        resizesWithTheTextSize()
+        // Last: it clears the explainer's pages and writes them back
+        closesWithTheClearedPages()
         return nil
     }
 
@@ -234,6 +238,15 @@ final class PreviewCheck {
         return reach(within: 5) { self.explainer.shown == n }
     }
 
+    /// Replace the explainer's `index.json` as `dw explain` does: written whole, renamed into place.
+    ///
+    /// @param data - The index as JSON.
+    /// @returns False when it could not be written.
+    @discardableResult
+    func writeIndex(_ data: Data) -> Bool {
+        (try? data.write(to: URL(fileURLWithPath: explainIndexPath), options: .atomic)) != nil
+    }
+
     /// Where the explainer's page itself draws the middle of a link, on screen.
     ///
     /// Why it exists: the box the HUD holds for a link is made from the page's message. This asks the
@@ -274,6 +287,31 @@ final class PreviewCheck {
         guard let css = Double(answer) else { return nil }
         // The page counts CSS pixels from the web view's top edge; the zoom makes points of them
         return panel.panel.frame.height - web.convert(web.bounds, to: nil).maxY + CGFloat(css) * web.pageZoom
+    }
+
+    /// The rows of a preview's page that lie whole in its view, from the first to the last, as "9-15".
+    ///
+    /// Why it exists: which rows a reader sees is decided by the panel's size and the page's zoom and
+    /// scroll position together. The page keeps its first 6 and last 6 CSS px empty (code.html) and a
+    /// note row covers the 20 under the first, so this asks the page which rows lie whole between
+    /// those bands. A preview that is too tall or too short for its rows, or a page at another zoom
+    /// than its panel was sized for, shows as other rows.
+    ///
+    /// @param panel - The preview; nil when none showed.
+    /// @returns The numbers of the first and the last row joined by "-"; "none" when no row lies
+    ///   whole in view, "no preview" without a panel, "" when the page gave no answer within 3 s.
+    func rowsInView(_ panel: CodePreviewPanel?) -> String {
+        guard let panel else { return "no preview" }
+        return text(panel, """
+        (() => {
+          const top = (document.getElementById('note') ? 20 : 0) + 6, bottom = innerHeight - 6;
+          const whole = [...document.querySelectorAll('.row')].filter(row => {
+            const box = row.getBoundingClientRect();
+            return box.top >= top - 0.5 && box.bottom <= bottom + 0.5;
+          });
+          return whole.length ? whole[0].dataset.line + '-' + whole[whole.length - 1].dataset.line : 'none';
+        })()
+        """)
     }
 
     /// True when a preview shows its page: the panel covers the page until the code is drawn.
@@ -556,13 +594,21 @@ final class PreviewCheck {
     }
 
     private func saysWhyThereIsNoCode() {
+        // Written by the coverage audit of /gstack-ship (the four ok-file rows).
         // Value: protects=a link whose code dw did not keep still answers the pointer: two rows say why there
-        //   is no code and that the link itself still works (B7);
-        //   fails_when=such a link shows nothing, shows another file's code, or names the wrong reason;
-        //   no_claim=the statuses are written into the index by the check's script, not by dw (dw-check holds
-        //   how dw finds each)
-        report.test("W6", "a link whose code was not kept shows two rows that say why, and no code") { expect in
-            // Arrange: one link per status, and one the index has no entry for
+        //   is no code and that the link itself still works (B7); and so does a link whose entry says ok but
+        //   whose file is gone, empty, over 1 MiB or not UTF-8, which never shows an empty panel;
+        //   fails_when=such a link shows nothing, shows another file's code, or names the wrong reason; or an ok
+        //   entry whose file cannot be read draws an empty panel or rows of what is there (the guard of
+        //   CodePreviews.content(for:) dropped or loosened);
+        //   why_new=the eight statuses are those dw writes for a file it did not keep; none of them is an ok
+        //   entry, and U30 and U32 hold the rules for an entry, not the HUD's reading of the file it names;
+        //   seam=none;
+        //   no_claim=the entries and their files are written by the check's script, not by dw (dw-check holds
+        //   how dw finds each status, and that dw keeps no file over 1 MiB); the rest on each link is the
+        //   check's held pointer and clock, not the real ones
+        report.test("W6", "a link whose code was not kept, or is kept in a file that cannot be read, shows two rows that say why, and no code") { expect in
+            // Arrange: one link per status, one the index has no entry for, and four whose entry says ok
             startOver()
             let hint = "リンクをクリックすると GitHub で開きます"
             let cases: [(link: FixtureLink, says: String)] = [
@@ -574,6 +620,11 @@ final class PreviewCheck {
                 (Fixture.status("binary"), "テキストとして読めないファイルのため表示しません"),
                 (Fixture.status("not-utf8"), "テキストとして読めないファイルのため表示しません"),
                 (Fixture.status("unread"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
+                // The index says the file was kept; the file it names is gone, has no bytes, has one byte over 1 MiB, or is Latin-1
+                (Fixture.status("ok-file-gone"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
+                (Fixture.status("ok-file-empty"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
+                (Fixture.status("ok-file-over-limit"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
+                (Fixture.status("ok-file-not-utf8"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
             ]
             for (link, says) in cases {
                 // Act
@@ -912,11 +963,19 @@ final class PreviewCheck {
     }
 
     private func followsAgainWhenUnpinned() {
+        // Written by the coverage audit of /gstack-ship (the second half).
         // Value: protects=the pin is a switch: pressed again, the preview follows the pointer again and goes
-        //   as any such preview does (C6);
-        //   fails_when=it stays pinned, closes at once, or never goes;
-        //   no_claim=as W12 for the press
-        report.test("W17", "pressing the pin of a pinned preview makes it follow the pointer again: it goes 0.4 s after the pointer came to rest elsewhere") { expect in
+        //   as any such preview does (C6); and the preview that was following the pointer closes when it is
+        //   pressed, so that one preview follows the pointer at most;
+        //   fails_when=it stays pinned, closes at once, or never goes; or pressing the pin of a pinned preview
+        //   leaves the earlier follower on screen, a second preview that follows nothing (closeUnpinned in
+        //   pinPressed dropped);
+        //   why_new=the first half unpins with no preview following the pointer, where there is nothing for
+        //   closeUnpinned to close; W9, W10 and W13 pin and follow but never unpin;
+        //   seam=none;
+        //   no_claim=as W12 for the press (performClick, not the pointer's click: D2); the pointer and the
+        //   clock are the check's held ones, not the real ones
+        report.test("W17", "pressing the pin of a pinned preview makes it follow the pointer again and closes the preview that followed it: it goes 0.4 s after the pointer came to rest elsewhere") { expect in
             // Arrange: a pinned preview, the pointer still on its link
             startOver()
             let panel = hover(Fixture.board)
@@ -931,11 +990,27 @@ final class PreviewCheck {
             let justBefore = previews.unpinned === panel
             advance(0.01)
             let gone = reach { self.previews.unpinned == nil }
+            // Arrange: a pinned preview again, and the pointer at rest on a second link, whose preview follows it
+            startOver()
+            let kept = hover(Fixture.board)
+            if let kept { press("コードをピン留め", in: kept) }
+            let follower = hover(Fixture.card)
+            // Act: the pin of the pinned preview is pressed while the second one follows the pointer
+            let unpinnedWhileFollowed = kept.map { press("ピン留めを外す", in: $0) } ?? false
+            let followerClosed = follower?.content == nil && follower?.panel.isVisible == false
+            let keptFollows = kept?.isPinned == false && previews.unpinned === kept && previews.pinned.isEmpty
+            let shownAfterwards = onScreen.count
+            startOver()
             // Assert
             expect.equal([wasPinned, pressed], [true, true], "the preview was pinned, and its pin button then says it unpins")
             expect.equal(follows, true, "it follows the pointer again, and nothing is pinned")
             expect.equal(justBefore, true, "it is there 0.39 s after the pointer came to rest on the empty desktop")
             expect.equal(gone, true, "it is gone 0.40 s after the pointer came to rest there")
+            expect.equal([kept != nil, follower != nil, kept !== follower, unpinnedWhileFollowed], [true, true, true, true],
+                         "two previews showed (the first pinned, the second following the pointer) and the pin of the first was pressed")
+            expect.equal(followerClosed, true, "the preview that followed the pointer is closed once the pinned one is unpinned")
+            expect.equal(keptFollows, true, "the preview that was pinned follows the pointer now, and nothing is pinned")
+            expect.equal(shownAfterwards, 1, "previews on screen once the pinned one is unpinned")
         }
     }
 
@@ -962,6 +1037,161 @@ final class PreviewCheck {
             // Assert
             expect.equal(following, [[32, 3, 26, 26], [4, 3, 26, 26]], "pin, then close: from the right edge, from the top edge, width, height")
             expect.equal(pinned, [[32, 3, 26, 26], [4, 3, 26, 26]], "the same once pinned")
+        }
+    }
+
+    // MARK: the edges of a file, the text size, cleared pages
+
+    private func opensOnTheEdgesOfAFile() {
+        // Written by the coverage audit of /gstack-ship.
+        // Value: protects=a link whose lines start past the end of its file opens the file's last 7 rows under a
+        //   note that says the lines are not there, with no row marked; a link that names no lines opens the
+        //   first 20 rows, with no row marked and no note;
+        //   fails_when=the HUD hands the rules another file length or other lines than the link names, drops the
+        //   note, marks rows that are not there, or sizes the panel for other rows than the page opens on, so that
+        //   a preview shows another part of the file or cuts a row;
+        //   why_new=U47 to U49 hold the rules as plain functions and dwCode.spec the page's drawing of rows and
+        //   note; no case hovers either link in the running HUD, where CodePreviews.content(for:) joins them;
+        //   seam=none;
+        //   no_claim=how the note row looks (dwCode.spec holds it); the rest on each link is the check's held
+        //   pointer and clock, not the real ones; on a screen under 717 pt of visible height the 20-row preview
+        //   is cut to 0.62 of it, and the rows in view then fall short of 20
+        report.test("W19", "a link past the end of its file opens the file's last rows under a note and marks none; a link without lines opens the first 20 rows") { expect in
+            // Arrange: the preview of the link to rows 600 to 620 of Board.tsx, which has 581
+            startOver()
+            let past = hover(Fixture.pastTheEnd)
+            // Act
+            let pastHeader = [past?.pathText ?? "", past?.linesText ?? ""]
+            let pastRows = past.map { text($0, "document.querySelectorAll('.row').length") } ?? ""
+            let pastMarked = past.map { text($0, "[...document.querySelectorAll('.row.linked')].map(row => row.dataset.line).join(',') || 'none'") } ?? ""
+            let pastNote = past.map { text($0, "document.getElementById('note') ? document.getElementById('note').textContent : 'none'") } ?? ""
+            let pastInView = rowsInView(past)
+            picture(past, "w19-past-the-end")
+            // Arrange: the preview of the link to Board.tsx that names no lines
+            startOver()
+            let bare = hover(Fixture.withoutLines)
+            // Act
+            let bareHeader = [bare?.pathText ?? "", bare?.linesText ?? ""]
+            let bareRows = bare.map { text($0, "document.querySelectorAll('.row').length") } ?? ""
+            let bareMarked = bare.map { text($0, "[...document.querySelectorAll('.row.linked')].map(row => row.dataset.line).join(',') || 'none'") } ?? ""
+            let bareNote = bare.map { text($0, "document.getElementById('note') ? document.getElementById('note').textContent : 'none'") } ?? ""
+            let bareInView = rowsInView(bare)
+            picture(bare, "w19-no-lines")
+            startOver()
+            // Assert
+            expect.equal([past != nil, bare != nil], [true, true], "a preview showed for each of the two links")
+            expect.equal(pastHeader, ["src/board/Board.tsx", "L600–620"], "path and lines in the header of the link past the end")
+            expect.equal([pastRows, pastMarked, pastNote], ["581", "none", "この行はファイルにありません（全 581 行）"],
+                         "rows of the file, rows marked and the note row, for the link past the end")
+            expect.equal(pastInView, "575-581", "rows in view under the note for the link past the end (the file's last 7)")
+            expect.equal(bareHeader, ["src/board/Board.tsx", ""], "path and lines in the header of the link without lines")
+            expect.equal([bareRows, bareMarked, bareNote], ["581", "none", "none"], "rows of the file, rows marked and the note row, for the link without lines")
+            expect.equal(bareInView, "1-20", "rows in view for the link without lines")
+        }
+    }
+
+    private func resizesWithTheTextSize() {
+        // Written by the coverage audit of /gstack-ship.
+        // Value: protects=a reader who changes the text size while a code preview is open finds it where they left
+        //   it: its top-left corner on the same place, tall enough for the same rows at the new size, and the same
+        //   rows in view, at 150 % and back at 100 %;
+        //   fails_when=an open preview keeps the height of the old text size under the page's new zoom (rows cut off
+        //   or empty space under them), jumps to another place, or its page keeps the old zoom (CodePreviews.applyZoom
+        //   leaves the panels that show something alone, or resizes them from another corner);
+        //   why_new=W1 changes the zoom with no preview open, where only the page of a spare panel takes it, and U64
+        //   holds codePreviewResized alone, not that applyZoom hands it the panels that show something;
+        //   seam=none;
+        //   no_claim=the explainer header's + and − buttons and the settings card's slider (the check sets the
+        //   setting they set); the check's held pointer and clock, which leave the pinned preview where it is; a
+        //   screen with no room under the preview to grow into (it then moves up, and the corner comparison fails)
+        report.test("W20", "a text size change resizes the open preview in place: the same top-left corner and the same rows in view, at 150 % and back at 100 %") { expect in
+            // Arrange: the preview of Card.tsx#L12 (rows 9 to 15), pinned so that nothing but the text size moves it
+            startOver()
+            let panel = hover(Fixture.card)
+            if let panel { press("コードをピン留め", in: panel) }
+            let wasPinned = panel?.isPinned == true
+            let atFirst = panel?.panel.frame ?? .zero
+            let rowsAtFirst = rowsInView(panel)
+            // Act: the text size goes to 150 %; the preview and its page take it
+            settings.set("explain.zoom", 1.5)
+            reach { panel?.panel.frame.height == 260 }
+            reach { self.rowsInView(panel) == "9-15" }
+            let enlarged = panel?.panel.frame ?? .zero
+            let rowsEnlarged = rowsInView(panel)
+            let pageEnlarged = panel.map { text($0, "String(innerHeight)") } ?? ""
+            // Act: and back to 100 %
+            settings.set("explain.zoom", 1)
+            reach { panel?.panel.frame.height == 184 }
+            reach { self.rowsInView(panel) == "9-15" }
+            let restored = panel?.panel.frame ?? .zero
+            let rowsRestored = rowsInView(panel)
+            let pageRestored = panel.map { text($0, "String(innerHeight)") } ?? ""
+            startOver()
+            // Assert
+            expect.equal([panel != nil, wasPinned], [true, true], "the preview of Card.tsx#L12 showed and was pinned")
+            expect.equal(atFirst.height, 184, "height of the preview at 100 % (the header's 32 and seven rows of 20 with 12 around them)")
+            expect.equal(rowsAtFirst, "9-15", "rows in view at 100 %")
+            expect.equal(enlarged.height, 260, "height of the preview at 150 % (the header's 32 and seven rows of 30 with 18 around them)")
+            expect.isTrue(abs(enlarged.minX - atFirst.minX) <= 1 && abs(enlarged.maxY - atFirst.maxY) <= 1 && abs(enlarged.width - atFirst.width) <= 1,
+                          found: "at 150 % the preview's left edge is at \(enlarged.minX), its top edge at \(enlarged.maxY) and it is \(enlarged.width) wide",
+                          expected: "\(atFirst.minX), \(atFirst.maxY) and \(atFirst.width) as at 100 %, within 1 pt")
+            expect.equal(pageEnlarged, "152", "height of the preview's page in CSS px at 150 % (its 228 pt at a zoom of 1.5)")
+            expect.equal(rowsEnlarged, "9-15", "rows in view at 150 %")
+            expect.equal(restored.height, 184, "height of the preview back at 100 %")
+            expect.isTrue(abs(restored.minX - atFirst.minX) <= 1 && abs(restored.maxY - atFirst.maxY) <= 1 && abs(restored.width - atFirst.width) <= 1,
+                          found: "back at 100 % the preview's left edge is at \(restored.minX), its top edge at \(restored.maxY) and it is \(restored.width) wide",
+                          expected: "\(atFirst.minX), \(atFirst.maxY) and \(atFirst.width) as at first, within 1 pt")
+            expect.equal(pageRestored, "152", "height of the preview's page in CSS px back at 100 %")
+            expect.equal(rowsRestored, "9-15", "rows in view back at 100 %")
+        }
+    }
+
+    private func closesWithTheClearedPages() {
+        // Written by the coverage audit of /gstack-ship.
+        // Value: protects=a reader whose explainer pages were cleared (dw explain --clear, dw start) is left with no
+        //   code preview of them: the one that follows the pointer and the pinned ones close with the pages, and
+        //   pages written afterwards show previews again;
+        //   fails_when=a pinned preview of a page that is gone stays on screen over an empty explainer (the page 0
+        //   branch of CodePreviews.explainerChanged stops closing every preview), or no preview shows once the
+        //   pages are back;
+        //   why_new=W8 and W12 change the page or close the explainer, after which a pinned preview stays; no case
+        //   empties the index, the one change after which nothing of the pages may stay;
+        //   seam=none;
+        //   no_claim=dw's own clearing, which also keeps the panel's pages aside and removes the folder of the
+        //   code read for their links (scripts/dw-check holds that removal): the check writes only the empty index
+        //   dw leaves, and writes the pages' index back as it was; the pointer and the clock are the check's held
+        //   ones, and the explainer sees the new index on its own timer
+        report.test("W21", "clearing the pages closes every code preview with them, pinned ones too; pages written again show previews again") { expect in
+            // Arrange: two previews pinned, and a third that follows the pointer
+            startOver()
+            let first = hover(Fixture.board)
+            if let first { press("コードをピン留め", in: first) }
+            let second = hover(Fixture.card)
+            if let second { press("コードをピン留め", in: second) }
+            let third = hover(Fixture.pins[0])
+            let shownBefore = onScreen.count
+            // Act: the index is written as dw explain --clear leaves it: no current page and no pages
+            let pages = FileManager.default.contents(atPath: explainIndexPath)
+            let written = writeIndex(Data("{\"current\":0,\"pages\":[]}\n".utf8))
+            let cleared = reach(within: 5) { self.explainer.shown == 0 }
+            let shownAfter = onScreen.count
+            let pinnedAfter = previews.pinned.count
+            let followingAfter = previews.unpinned != nil
+            // Act: the pages are written again, and the pointer comes to a link of the first one
+            let restored = pages.map { writeIndex($0) } ?? false
+            let back = reach(within: 5) { self.explainer.shown == 1 && self.explainer.panel.isVisible }
+            leave()
+            let again = hover(Fixture.board)
+            startOver()
+            // Assert
+            expect.equal([first != nil, second != nil, third != nil], [true, true, true], "three previews showed (two pinned, one following the pointer)")
+            expect.equal(shownBefore, 3, "previews on screen before the pages were cleared")
+            expect.equal([written, cleared], [true, true], "the empty index was written and the explainer emptied")
+            expect.equal(pinnedAfter, 0, "pinned previews once the pages were cleared")
+            expect.equal(followingAfter, false, "a preview that follows the pointer once the pages were cleared")
+            expect.equal(shownAfter, 0, "previews on screen once the pages were cleared")
+            expect.equal([restored, back], [true, true], "the pages were written again and the explainer shows page 1")
+            expect.equal(again != nil, true, "a preview shows for a rest on a link of the page that is back")
         }
     }
 }

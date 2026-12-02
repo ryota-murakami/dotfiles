@@ -145,7 +145,10 @@ if [ -n "$missing" ]; then
 fi
 
 # The code the pages' links point at, as dw explain keeps it: the index and the files it names.
-# Board.tsx has 581 rows, some longer than a preview is wide; Card.tsx has 40
+# Board.tsx has 581 rows, some longer than a preview is wide; Card.tsx has 40. Four more entries say ok
+# for a file the HUD cannot read, as an index does that outlives its files: 0004.txt is never written,
+# 0005.txt is empty, 0006.txt has 1 MiB and one byte (in rows of 1 KiB, so that a page that did draw it
+# would draw rows), and 0007.txt is Latin-1, not UTF-8
 commit=0123456789abcdef0123456789abcdef01234567
 mkdir -p "$scratch/explain/code/files"
 chmod 700 "$scratch/explain/code" "$scratch/explain/code/files"
@@ -159,6 +162,10 @@ awk 'BEGIN {
 }' > "$scratch/explain/code/files/0001.txt"
 awk 'BEGIN { for (n = 1; n <= 40; n++) printf "export function card%d(title: string) { return <li>{title}</li> }\n", n }' \
   > "$scratch/explain/code/files/0002.txt"
+: > "$scratch/explain/code/files/0005.txt"
+awk 'BEGIN { row = sprintf("%1023s", ""); gsub(/ /, "x", row); for (n = 1; n <= 1024; n++) print row; printf "x" }' \
+  > "$scratch/explain/code/files/0006.txt"
+printf 'export const caf\351 = 1\n' > "$scratch/explain/code/files/0007.txt"
 board_bytes=$(wc -c < "$scratch/explain/code/files/0001.txt" | tr -d ' ')
 card_bytes=$(wc -c < "$scratch/explain/code/files/0002.txt" | tr -d ' ')
 cat > "$scratch/explain/code/index.json" <<JSON
@@ -173,7 +180,11 @@ cat > "$scratch/explain/code/index.json" <<JSON
     "acme/shop@$commit:src/status/empty.ts": {"status": "empty", "reason": "the file has no bytes"},
     "acme/shop@$commit:src/status/binary.ts": {"status": "binary", "reason": "the file holds a NUL byte"},
     "acme/shop@$commit:src/status/not-utf8.ts": {"status": "not-utf8", "reason": "the file is not UTF-8"},
-    "acme/shop@$commit:src/status/unread.ts": {"status": "unread", "reason": "no clone has the commit and gh gave no answer"}
+    "acme/shop@$commit:src/status/unread.ts": {"status": "unread", "reason": "no clone has the commit and gh gave no answer"},
+    "acme/shop@$commit:src/status/ok-file-gone.ts": {"status": "ok", "file": "0004.txt", "lines": 3, "bytes": 96, "source": "clone"},
+    "acme/shop@$commit:src/status/ok-file-empty.ts": {"status": "ok", "file": "0005.txt", "lines": 3, "bytes": 96, "source": "clone"},
+    "acme/shop@$commit:src/status/ok-file-over-limit.ts": {"status": "ok", "file": "0006.txt", "lines": 1025, "bytes": 1048577, "source": "gh"},
+    "acme/shop@$commit:src/status/ok-file-not-utf8.ts": {"status": "ok", "file": "0007.txt", "lines": 1, "bytes": 22, "source": "clone"}
   }
 }
 JSON
