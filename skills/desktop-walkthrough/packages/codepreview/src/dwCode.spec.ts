@@ -30,6 +30,52 @@ function file(overrides: Partial<CodeRequest> = {}): CodeRequest {
 /** The source lines of a text, as a reader counts them: the last line break ends a line, it starts none. */
 const linesOf = (text: string) => text.replace(/\n$/, '').split('\n')
 
+/** The red, green and blue of a colour, each 0 to 255. A tinted colour holds fractions. */
+type Rgb = readonly [number, number, number]
+
+/** The red, green and blue of a colour written as `#rrggbb`. */
+const channelsOf = (hex: string): Rgb => [
+  parseInt(hex.slice(1, 3), 16),
+  parseInt(hex.slice(3, 5), 16),
+  parseInt(hex.slice(5, 7), 16),
+]
+
+/**
+ * What a translucent colour shows over an opaque one.
+ *
+ * @param share - The translucent colour's alpha, 0 to 1.
+ *
+ * @example
+ * tinted([0, 0, 0], [255, 255, 255], 0.5) // [127.5, 127.5, 127.5]
+ */
+const tinted = (base: Rgb, tint: Rgb, share: number): Rgb => [
+  base[0] + (tint[0] - base[0]) * share,
+  base[1] + (tint[1] - base[1]) * share,
+  base[2] + (tint[2] - base[2]) * share,
+]
+
+/** One channel of a colour, 0 to 255, in linear light as WCAG 2 defines it. */
+const linearOf = (channel: number) => {
+  const share = channel / 255
+  return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4
+}
+
+/** A colour's relative luminance as WCAG 2 defines it: 0 for black, 1 for white. */
+const luminanceOf = ([red, green, blue]: Rgb) =>
+  0.2126 * linearOf(red) + 0.7152 * linearOf(green) + 0.0722 * linearOf(blue)
+
+/**
+ * The contrast of a text colour on a background, as WCAG 2 defines it (1 to 21).
+ *
+ * @example
+ * contrastOf(channelsOf('#ffffff'), channelsOf('#000000')) // 21
+ */
+function contrastOf(text: Rgb, background: Rgb): number {
+  const lighter = Math.max(luminanceOf(text), luminanceOf(background))
+  const darker = Math.min(luminanceOf(text), luminanceOf(background))
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
 /** The number of each row and its code, in order. */
 const drawn = () =>
   findAll('.row').map((row) => [find('.num', row).textContent, find('.code', row).textContent] as const)
@@ -551,8 +597,34 @@ describe('the numbers the HUD sizes the panel by, as the stylesheet states them'
     expect(num['-webkit-user-select']).toBe('none')
     expect(num['position']).toBe('sticky')
     expect(num['left']).toBe('0')
-    expect(num['color']).toBe('#6e7681')
     expect(num['text-align']).toBe('right')
+  })
+
+  // Value: protects=a row number can be read on the page and on a linked row, whose number is the
+  // one the reader checks against the link (WCAG AA for text this small is 4.5:1), with and without
+  // "Increase contrast"; fails_when=the numbers are dimmed, the page's colour or the tint of a
+  // linked row changes so that either ratio falls under 4.5:1, or "Increase contrast" dims them;
+  // no_claim=the colours a display shows
+  test('a row number has a contrast of 4.5:1 or more on the page and on a linked row', () => {
+    // Arrange: the page's colour, and the tint of a linked row laid over it
+    const pageColour = channelsOf('#0d1117')
+    const linkedRow = tinted(pageColour, [92, 204, 158], 0.13)
+
+    // Act
+    const colour = declarationsOf(css, '.num')['color'] ?? ''
+    const more =
+      /@media \(prefers-contrast: more\) \{\s*\.num \{ color: (#[0-9a-f]{6}); \}/.exec(css)?.[1] ?? ''
+
+    // Assert
+    expect(declarationsOf(css, 'html, body')['background']).toBe('#0d1117')
+    expect(declarationsOf(css, '.row.linked')['background']).toBe('rgba(92, 204, 158, .13)')
+    expect(contrastOf(channelsOf(colour), pageColour)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastOf(channelsOf(colour), linkedRow)).toBeGreaterThanOrEqual(4.5)
+    expect(colour).toBe('#8b949e')
+    expect(more).toBe('#9198a1')
+    expect(contrastOf(channelsOf(more), linkedRow)).toBeGreaterThanOrEqual(
+      contrastOf(channelsOf(colour), linkedRow),
+    )
   })
 
   // Value: protects=a linked row has the tint and, in its number cell, the 3 px bar in #5ccc9e, and

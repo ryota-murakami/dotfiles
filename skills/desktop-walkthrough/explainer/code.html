@@ -46,11 +46,11 @@
   /* The row number: a cell of its own that cannot be selected, so a selection (and Command-C) holds
      the code and no number. It stays at the left while the code scrolls sideways under it, so its
      background is opaque; in a linked row it is the page's background with the same tint on it, and
-     it carries the bar */
+     it carries the bar. Its grey reads at 4.5:1 or more on both backgrounds (6.2:1 and 4.9:1) */
   .num {
     position: sticky; left: 0; z-index: 1;
     width: calc(var(--digits, 3) * 1ch + 22px); padding: 0 12px 0 10px; text-align: right;
-    background: #0d1117; color: #6e7681;
+    background: #0d1117; color: #8b949e;
     -webkit-user-select: none; user-select: none;
   }
   .row.linked .num {
