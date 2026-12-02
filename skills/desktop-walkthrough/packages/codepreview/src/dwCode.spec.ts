@@ -627,6 +627,26 @@ describe('the numbers the HUD sizes the panel by, as the stylesheet states them'
     )
   })
 
+  // Value: protects=a heading of a Markdown, INI or TOML file can be read on the page and on a linked
+  // row: the theme's own blue for it, #1f6feb, reads at 4.1:1 and 3.3:1, so the page states another;
+  // fails_when=the page's rule for a heading is removed, or its colour is dimmed so that either
+  // ratio falls under 4.5:1; no_claim=the theme's other colours (they are in the theme's file, which
+  // this suite does not read; computed by hand from that file on 2026-12-03, each reads at 4.9:1 or
+  // more on a linked row), nor the colours a display shows
+  test('a heading in the code has a contrast of 4.5:1 or more on the page and on a linked row', () => {
+    // Arrange: the page's colour, and the tint of a linked row laid over it
+    const pageColour = channelsOf('#0d1117')
+    const linkedRow = tinted(pageColour, [92, 204, 158], 0.13)
+
+    // Act
+    const colour = declarationsOf(css, '.code .hljs-section')['color'] ?? ''
+
+    // Assert
+    expect(contrastOf(channelsOf(colour), pageColour)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastOf(channelsOf(colour), linkedRow)).toBeGreaterThanOrEqual(4.5)
+    expect(colour).toBe('#58a6ff')
+  })
+
   // Value: protects=a linked row has the tint and, in its number cell, the 3 px bar in #5ccc9e, and
   // the number cell stays opaque (the same tint over the page's colour); fails_when=a colour or the
   // bar's width changes, or the number cell becomes see-through (code would show through it);

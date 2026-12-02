@@ -59,6 +59,10 @@
   }
   /* A cell of its own, not an inline run: a tab stops at multiples of 4 counted from the start of the code */
   .code { padding-right: 24px; color: #c9d1d9; tab-size: 4; }
+  /* A heading of a Markdown, INI or TOML file. The theme's blue for it (#1f6feb) is too dim for text
+     this small: 4.1:1 on the page and 3.3:1 on a linked row. This blue reads at 7.5:1 and 6.0:1; the
+     theme keeps the heading bold */
+  .code .hljs-section { color: #58a6ff; }
 
   /* A notice: two rows in place of the code, in the system's font */
   .notice-row {
