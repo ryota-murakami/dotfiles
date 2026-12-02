@@ -113,7 +113,7 @@ A code preview shows only while a reader's pointer rests on a code link of an ex
 | `scripts/hud-unit` | the rules as plain functions (U26 to U68): which link is a code link, when a preview shows and goes, which rows it opens on, how large it is and where it sits | `swiftc` | about 10 s, with the acting UI's tests |
 | `pnpm --filter @dw/codepreview test` | the scripts of the two pages: how `explainer/code.html` splits highlighted code into rows, opens on the linked rows and copies without row numbers; what `startCodeLinks` in `explainer/page.html` tells the HUD about the pointer | `pnpm install` | about 2 s |
 | `scripts/dw-check` | what `dw explain` reads and keeps for the links of a page (`explain_code`), with stand-ins for `git` and `gh` that count their calls | macOS | about a minute and a half, with its other cases |
-| `scripts/hud-preview-check` | the real HUD on a scratch state folder with two fixture pages, its pointer and clock held by the check: what its own objects and the previews' own pages say (W1 to W17) | a logged-in macOS session | about 40 s, during which a second status bar, an explainer panel and code previews show |
+| `scripts/hud-preview-check` | the real HUD on a scratch state folder with two fixture pages, its pointer and clock held by the check: what its own objects and the previews' own pages say (W1 to W18) | a logged-in macOS session | about 40 s, during which a second status bar, an explainer panel and code previews show |
 | `scripts/hud-preview-check --captures` | the same, with a picture of a preview's window at a few moments, kept in the scratch folder for the eye (no assertion reads the pictures) | also Screen Recording allowed for the terminal | the same |
 
 While editing the rules run `scripts/hud-unit`; after a change to a page's script, the package's tests; after a change to the panels or to what feeds them, `scripts/hud-preview-check`. Before a commit run `scripts/check --screen`, which runs all four with everything else. CI runs the unit tests (the job `hud`) and the package's tests (the job `verify`) and type-checks the preview check's sources; it does not run the preview check.
@@ -136,7 +136,7 @@ A line of `scripts/hud-preview-check` reads as a line of the acting check does, 
 | S3 | the state folder is the one the script made for this run, no HUD lives in it, and its settings keep the scratch HUD off the keyboard | run the script, never the program inside a kept folder |
 | S4 | the scratch HUD drew its bar and page 1, holds no system-wide shortcut, its previews read the real pointer and the system's clock and hear clicks, and the page answered where its first code link is | read `preview.log` in the kept folder |
 | S5 | `dw`'s own `explain_build` built the two fixture pages (printed only when it fails) | `jq` is installed? then `scripts/dw-check` |
-| W1 to W17 | the running HUD's own objects and the previews' own pages, one case of the reader's each (below) | the line carries the value found and the value expected |
+| W1 to W18 | the running HUD's own objects and the previews' own pages, one case of the reader's each (below) | the line carries the value found and the value expected |
 | N0 | not checked: no screen session (as over ssh) | run it in a logged-in macOS session |
 | N2 | not checked: WebKit lays out no page for this process (it does only for the user logged in at the screen) | the same |
 | N3 | not checked: the libraries that render a page are not as `dw` pins them and could not be fetched | run it with a network connection, or after any walkthrough has shown a page |
@@ -160,6 +160,7 @@ A line of `scripts/hud-preview-check` reads as a line of the acting check does, 
 | W15 | a preview that was moved stays where it was put, pinned |
 | W16 | a link whose lines a pinned preview already shows opens no second copy |
 | W17 | pressing the pin of a pinned preview makes it follow the pointer again |
+| W18 | the pin and the close button are 26 pt squares inside the header, pinned or not |
 
 ## Things that bit
 

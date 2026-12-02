@@ -84,6 +84,7 @@ final class PreviewCheck {
         isPinnedByADrag()
         opensNoSecondCopy()
         followsAgainWhenUnpinned()
+        hasEvenHeaderButtons()
         return nil
     }
 
@@ -197,6 +198,22 @@ final class PreviewCheck {
         guard let button = views(NSButton.self, in: panel.panel.contentView).first(where: { $0.toolTip == label }) else { return false }
         button.performClick(nil)
         return true
+    }
+
+    /// Where the pin and the close button of a preview's header are.
+    ///
+    /// @returns For the pin, then the close button: its distance from the panel's right edge and
+    ///   from its top edge, then its width and height, in points. Empty when the header has neither.
+    func headerButtons(of panel: CodePreviewPanel) -> [[CGFloat]] {
+        panel.panel.contentView?.layoutSubtreeIfNeeded()
+        let size = panel.panel.frame.size
+        return [["コードをピン留め", "ピン留めを外す"], ["コードを閉じる"]].compactMap { labels in
+            views(NSButton.self, in: panel.panel.contentView).first { labels.contains($0.toolTip ?? "") }
+        }.map { button in
+            // In the window's own coordinates, which start at its lower left corner
+            let frame = button.convert(button.bounds, to: nil)
+            return [size.width - frame.maxX, size.height - frame.maxY, frame.width, frame.height]
+        }
     }
 
     /// Press a text of a preview's header (the path, the lines), found by what it reads.
@@ -919,6 +936,32 @@ final class PreviewCheck {
             expect.equal(follows, true, "it follows the pointer again, and nothing is pinned")
             expect.equal(justBefore, true, "it is there 0.39 s after the pointer came to rest on the empty desktop")
             expect.equal(gone, true, "it is gone 0.40 s after the pointer came to rest there")
+        }
+    }
+
+    private func hasEvenHeaderButtons() {
+        // Value: protects=the pin and the close button of a preview's header are filled squares of one
+        //   size that stay inside the 32 pt header, whichever symbol they show (AppKit grows a borderless
+        //   button by its symbol's alignment insets: left to it, the pin's square was 5 pt higher than
+        //   the cross's and crossed the rule under the header);
+        //   fails_when=the two differ in size, either is not a 26 pt square, or either stands elsewhere
+        //   than 3 pt under the header's top edge with the close button 4 pt and the pin 32 pt from the
+        //   panel's right edge, before or after the pin is pressed;
+        //   no_claim=how the squares look on screen (--captures saves a picture)
+        report.test("W18", "the pin and the close button are 26 pt squares inside the header, pinned or not") { expect in
+            // Arrange
+            startOver()
+            let panel = hover(Fixture.board)
+            // Act: where the two buttons are, then again once pinned (the pin shows another symbol)
+            let following = panel.map { headerButtons(of: $0) } ?? []
+            if let panel { press("コードをピン留め", in: panel) }
+            letTicksRun()
+            let pinned = panel.map { headerButtons(of: $0) } ?? []
+            picture(panel, "w18-header")
+            startOver()
+            // Assert
+            expect.equal(following, [[32, 3, 26, 26], [4, 3, 26, 26]], "pin, then close: from the right edge, from the top edge, width, height")
+            expect.equal(pinned, [[32, 3, 26, 26], [4, 3, 26, 26]], "the same once pinned")
         }
     }
 }

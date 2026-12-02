@@ -35,6 +35,14 @@ final class IconButton: NSButton {
     private var isPressed = false { didSet { if oldValue != isPressed { updateLook() } } }
     private var trackingArea: NSTrackingArea?
 
+    /// True: the button's frame, and so its fill, is exactly as large as its constraints say.
+    /// AppKit grows the frame of a borderless button by the alignment insets of its symbol, which
+    /// differ from symbol to symbol: constrained to 28 pt, a pin is 36.5 pt high and a cross 31.5.
+    /// In a header no higher than its buttons the fill would cross the header's edges, and two
+    /// buttons side by side would differ in size. Set it before the button is laid out.
+    var hasExactFrame = false
+    override var alignmentRectInsets: NSEdgeInsets { hasExactFrame ? NSEdgeInsets() : super.alignmentRectInsets }
+
     /// One click must act even when the window is not the key window (the HUD rarely is).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

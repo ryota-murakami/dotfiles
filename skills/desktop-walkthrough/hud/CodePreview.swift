@@ -161,6 +161,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     private static let pageColour = NSColor(srgbRed: 13 / 255, green: 17 / 255, blue: 23 / 255, alpha: 1)
     private static let headerColour = NSColor(srgbRed: 22 / 255, green: 27 / 255, blue: 34 / 255, alpha: 1)
     private static let pathColour = NSColor(srgbRed: 230 / 255, green: 237 / 255, blue: 243 / 255, alpha: 1)
+    /// Side of the pin and close buttons' squares, in the 32 pt header.
+    private static let buttonSide: CGFloat = 26
     /// Seconds a page is given to paint before its rows are shown anyway (its window is covered, the display sleeps).
     private static let paintWait = 0.25
 
@@ -261,6 +263,9 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         linesControl.toolTip = "リンクの行に戻る"
         linesControl.onPress = { [weak self] in self?.evaluate("window.dwToLines && dwToLines()") }
         pinButton.activeSymbol = "pin.fill"
+        // Both squares are the size their constraints say, whatever their symbol
+        pinButton.hasExactFrame = true
+        closeButton.hasExactFrame = true
 
         for view in [strip, leadGrip, grip, pathControl, linesControl, webView, pinButton, closeButton] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -303,14 +308,16 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
             // Never so narrow that a long path leaves nothing to drag the panel by
             grip.widthAnchor.constraint(greaterThanOrEqualToConstant: 12),
 
+            // 26 pt squares, 3 pt inside the header's top and bottom and 4 pt inside the panel's
+            // edge: clear of the outline, of its rounded corner and of the rule under the header
             pinButton.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
             pinButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
-            pinButton.widthAnchor.constraint(equalToConstant: 28),
-            pinButton.heightAnchor.constraint(equalToConstant: 28),
+            pinButton.widthAnchor.constraint(equalToConstant: Self.buttonSide),
+            pinButton.heightAnchor.constraint(equalToConstant: Self.buttonSide),
             closeButton.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
             closeButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -4),
-            closeButton.widthAnchor.constraint(equalToConstant: 28),
-            closeButton.heightAnchor.constraint(equalToConstant: 28),
+            closeButton.widthAnchor.constraint(equalToConstant: Self.buttonSide),
+            closeButton.heightAnchor.constraint(equalToConstant: Self.buttonSide),
 
             // Edge to edge under the header: the rules count the page's height from there to the panel's bottom
             webView.topAnchor.constraint(equalTo: strip.bottomAnchor),
