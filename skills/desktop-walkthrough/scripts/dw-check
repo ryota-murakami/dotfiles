@@ -2638,7 +2638,7 @@ build_code_world() {
 
 # The cases. The variables below are the cases' own: the groups that follow read and set them (dynamic scope)
 explain_code_cases() {
-  local app="$cw/work/app" shop="$cw/work/shop" commit short key file expected link C ws i form real result path holder dir tab=$'\t'
+  local app="$cw/work/app" shop="$cw/work/shop" commit short entry file expected link C ws i form real result path holder dir tab=$'\t'
   local lib_commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa far_commit=fedcba9876543210fedcba9876543210fedcba98
   if ! build_code_world; then
     fail "the repositories of the explain_code cases could not be made"
@@ -2662,7 +2662,7 @@ explain_code_cases() {
 
 # A1, A2: a clone beside the current repository
 explain_code_cases_clone() {
-  key="acme/shop@$commit:src/a.ts"
+  entry="acme/shop@$commit:src/a.ts"
   # Value: protects=the file a code link names is read from the clone beside the current repository, with no gh call and
   #   no fetch, and kept byte for byte under explain/code/files/ with its status, source, size and number of lines in
   #   index.json; the clone found is the one whose origin names acme/shop, not a folder whose name sorts first;
@@ -2684,13 +2684,13 @@ explain_code_cases_clone() {
   # Act
   dw_in "$app" cmd_explain "$cw/page.md"
   # Assert
-  key="acme/shop@$commit:src/a.ts"
-  file=$(index_field "$key" file)
+  entry="acme/shop@$commit:src/a.ts"
+  file=$(index_field "$entry" file)
   gitx -C "$shop" cat-file blob "$commit:src/a.ts" > "$cw/expected.txt"
   expected=$(printf 'acme/shop\t%s' "$(cd "$shop" && pwd -P)")
-  if [ "$code" = 3 ] && [ "$(index_field "$key" status)" = ok ] && [ "$(index_field "$key" source)" = clone ] \
-    && [ "$(index_field "$key" lines)" = 5 ] && [ "$(index_field "$key" bytes)" = 71 ] && [[ "$file" =~ ^[0-9]{4}\.txt$ ]] \
-    && cmp -s "$cw/expected.txt" "$DW_HOME/explain/code/files/$file" && [ "$(index_keys)" = "$key" ] \
+  if [ "$code" = 3 ] && [ "$(index_field "$entry" status)" = ok ] && [ "$(index_field "$entry" source)" = clone ] \
+    && [ "$(index_field "$entry" lines)" = 5 ] && [ "$(index_field "$entry" bytes)" = 71 ] && [[ "$file" =~ ^[0-9]{4}\.txt$ ]] \
+    && cmp -s "$cw/expected.txt" "$DW_HOME/explain/code/files/$file" && [ "$(index_keys)" = "$entry" ] \
     && [ "$(jq -r '.v' "$DW_HOME/explain/code/index.json")" = 1 ] && [ "$(cat "$DW_HOME/explain/code/clones.tsv")" = "$expected" ] \
     && [ "$(lines_of "$cw/gh-calls")" = 0 ] && ! grep -q 'code link' <<< "$out"; then
     pass "dw explain reads a link's file from the clone beside the current repository and keeps it byte for byte"
@@ -2728,7 +2728,7 @@ explain_code_cases_clone() {
     fresh_state
     # Act
     dw_in "$ws/app" explain_code 1 "$cw/page.md"
-    result="$result$(index_field "$key" status)/$(index_field "$key" source)/$([ "$(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null)" = "$(printf 'acme/shop\t%s' "$(cd "$ws/shop" && pwd -P)")" ] && echo found || echo wrong) "
+    result="$result$(index_field "$entry" status)/$(index_field "$entry" source)/$([ "$(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null)" = "$(printf 'acme/shop\t%s' "$(cd "$ws/shop" && pwd -P)")" ] && echo found || echo wrong) "
   done
   # A linked worktree in a folder that is not beside the clone: the repository beside the clone is its main working tree
   ws="$cw/forms/worktree"
@@ -2739,7 +2739,7 @@ explain_code_cases_clone() {
   gitx -C "$ws/app" worktree add -q "$cw/elsewhere/app-wt" -b wt
   fresh_state
   dw_in "$cw/elsewhere/app-wt" explain_code 1 "$cw/page.md"
-  result="$result$(index_field "$key" status)/$(index_field "$key" source)/$([ "$(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null)" = "$(printf 'acme/shop\t%s' "$(cd "$ws/shop" && pwd -P)")" ] && echo found || echo wrong)"
+  result="$result$(index_field "$entry" status)/$(index_field "$entry" source)/$([ "$(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null)" = "$(printf 'acme/shop\t%s' "$(cd "$ws/shop" && pwd -P)")" ] && echo found || echo wrong)"
   # Assert: ok from a clone, in the folder asked for, in each of the five arrangements
   if [ "$result" = "ok/clone/found ok/clone/found ok/clone/found ok/clone/found ok/clone/found" ]; then
     pass "the clone is found by an SSH alias, a differently cased URL, a URL without .git, one with a trailing slash, and from a linked worktree"
@@ -2768,7 +2768,7 @@ explain_code_cases_clone() {
   printf 'acme/other\t/nowhere\nacme/shop\t%s\n' "$real" > "$DW_HOME/explain/code/clones.tsv"
   # Act
   dw_in "$cw/empty" explain_code 1 "$cw/page.md"
-  result="$(index_field "$key" status)/$(index_field "$key" source)/$(cat "$DW_HOME/explain/code/clones.tsv")"
+  result="$(index_field "$entry" status)/$(index_field "$entry" source)/$(cat "$DW_HOME/explain/code/clones.tsv")"
   expected="ok/clone/$(printf 'acme/other\t/nowhere\nacme/shop\t%s' "$real")"
   # Arrange (stale): the remembered folder is gone; the current repository has the clone beside it
   fresh_state
@@ -2776,7 +2776,7 @@ explain_code_cases_clone() {
   printf 'acme/other\t/nowhere\nacme/shop\t%s\n' "$cw/elsewhere/gone" > "$DW_HOME/explain/code/clones.tsv"
   dw_in "$app" explain_code 1 "$cw/page.md"
   # Assert
-  if [ "$result" = "$expected" ] && [ "$(index_field "$key" source)" = clone ] \
+  if [ "$result" = "$expected" ] && [ "$(index_field "$entry" source)" = clone ] \
     && [ "$(cat "$DW_HOME/explain/code/clones.tsv")" = "$(printf 'acme/other\t/nowhere\nacme/shop\t%s' "$(cd "$shop" && pwd -P)")" ]; then
     pass "a remembered clone is tried first, and a remembered folder that is gone is replaced by the one found beside the repository"
   else
@@ -2809,10 +2809,10 @@ explain_code_cases_gh() {
   # Act
   dw_in "$cw/empty" explain_code 1 "$cw/page.md"
   # Assert (1)
-  key="acme/lib@v2.0:lib/Parser.php"
-  file=$(index_field "$key" file)
+  entry="acme/lib@v2.0:lib/Parser.php"
+  file=$(index_field "$entry" file)
   git_blobs=$(grep -c "${tab}cat-file${tab}blob${tab}" "$cw/git-calls")
-  if [ "$(index_field "$key" status)" = ok ] && [ "$(index_field "$key" source)" = gh ] && [ "$(index_field "$key" lines)" = 2 ] \
+  if [ "$(index_field "$entry" status)" = ok ] && [ "$(index_field "$entry" source)" = gh ] && [ "$(index_field "$entry" lines)" = 2 ] \
     && [[ "$file" =~ ^[0-9]{4}\.txt$ ]] && cmp -s "$cw/files/lib/Parser.php" "$DW_HOME/explain/code/files/$file" \
     && [ "$(cat "$cw/gh-calls")" = "1${tab}free${tab}api${tab}repos/acme/lib/contents/lib/Parser.php?ref=v2.0" ] && [ "$git_blobs" = 0 ]; then
     pass "a file with no clone is read with gh: prompts off, the ref in the endpoint, the code lock not held, the bytes kept"
@@ -2825,9 +2825,9 @@ explain_code_cases_gh() {
   # Act
   dw_in "$app" explain_code 1 "$cw/page.md"
   # Assert (2): the clone was asked for the commit (git cat-file -e), not for the file's bytes
-  key="acme/shop@$far_commit:src/b.ts"
+  entry="acme/shop@$far_commit:src/b.ts"
   git_blobs=$(grep -c "${tab}cat-file${tab}blob${tab}" "$cw/git-calls")
-  if [ "$(index_field "$key" status)" = ok ] && [ "$(index_field "$key" source)" = gh ] && [ "$git_blobs" = 0 ] \
+  if [ "$(index_field "$entry" status)" = ok ] && [ "$(index_field "$entry" source)" = gh ] && [ "$git_blobs" = 0 ] \
     && grep -Fq "${tab}cat-file${tab}-e${tab}$far_commit^{commit}" "$cw/git-calls" \
     && [ "$(cut -f4 "$cw/gh-calls")" = "repos/acme/shop/contents/src/b.ts?ref=$far_commit" ]; then
     pass "a clone that lacks the commit leaves the file to gh and its bytes are never asked of the clone"
@@ -3465,9 +3465,9 @@ explain_code_cases_failures() {
   DW_CHECK_GH_MODE=clears dw_in "$app" cmd_explain "$cw/page.md"
   # Assert: both of this page's files are kept whole (the earlier one is gone with the folder)
   result=""
-  for key in "acme/lib@v2.0:lib/Parser.php" "acme/shop@$commit:src/b.ts"; do
-    file=$(index_field "$key" file)
-    [ "$(index_field "$key" status)" = ok ] && [ -f "$DW_HOME/explain/code/files/$file" ] && result="$result$file "
+  for entry in "acme/lib@v2.0:lib/Parser.php" "acme/shop@$commit:src/b.ts"; do
+    file=$(index_field "$entry" file)
+    [ "$(index_field "$entry" status)" = ok ] && [ -f "$DW_HOME/explain/code/files/$file" ] && result="$result$file "
   done
   if [ "$code" = 3 ] && [ "$result" = "0001.txt 0002.txt " ] && cmp -s "$cw/files/lib/Parser.php" "$DW_HOME/explain/code/files/0001.txt" \
     && cmp -s "$cw/files/src/b.ts" "$DW_HOME/explain/code/files/0002.txt" && [ "$(index_keys | wc -l | tr -d ' ')" = 2 ] \
