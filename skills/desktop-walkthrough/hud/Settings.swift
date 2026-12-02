@@ -66,6 +66,8 @@ final class SettingsStore {
                 kind: .toggle, defaultValue: 0, short: "常に手前"),
         Setting(id: "explain.zoom", section: "explain", title: "文字サイズ", symbol: "textformat.size",
                 kind: .slider(min: 0.6, max: 2.5, step: 0.1), defaultValue: 1, hasDirectControl: true),
+        Setting(id: "explain.codePreview", section: "explain", title: "コードリンクにポインターを置くとコードを表示",
+                symbol: "chevron.left.forwardslash.chevron.right", kind: .toggle, defaultValue: 1, short: "コード表示"),
         Setting(id: "explain.reset", section: "explain", title: "位置とサイズ", symbol: "arrow.counterclockwise",
                 kind: .action(button: "リセット", destructive: false), short: "解説を初期位置へ"),
         Setting(id: "reading.marks", section: "reading", title: "読んだ印と、読んでいる場所の枠", symbol: "checkmark.circle",

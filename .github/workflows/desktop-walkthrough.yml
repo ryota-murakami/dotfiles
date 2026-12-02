@@ -56,7 +56,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: shellcheck
-        run: shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check
+        run: shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check
 
   hud:
     name: HUD (Swift) and bash 3.2
@@ -71,8 +71,14 @@ jobs:
       - name: The acting check type-checks
         run: swiftc -typecheck $(ls hud/*.swift | grep -v '^hud/main\.swift$') hud-tests/support/*.swift hud-tests/acting/*.swift
 
-      # The rules of the screen border and the acting label, and the label drawn off screen (the U and V tests)
-      - name: The acting UI's unit and render tests
+      # The preview check's own sources build against the HUD too. The check itself is not run here:
+      # scripts/check --screen runs it on a Mac
+      - name: The preview check type-checks
+        run: swiftc -typecheck $(ls hud/*.swift | grep -v '^hud/main\.swift$') hud-tests/support/*.swift hud-tests/preview/*.swift
+
+      # The rules of the screen border, the acting label and the code preview, and the label drawn off
+      # screen (the U and V tests)
+      - name: The HUD's unit and render tests
         run: scripts/hud-unit
 
       - name: The Handout renderer type-checks
@@ -80,7 +86,7 @@ jobs:
 
       # macOS ships bash 3.2: the scripts must parse there
       - name: The scripts parse under /bin/bash
-        run: for script in dw dw-check check typecheck-hooks hud-golden handout-check hud-unit hud-acting-check; do /bin/bash -n "scripts/$script" || exit 1; done
+        run: for script in dw dw-check check typecheck-hooks hud-golden handout-check hud-unit hud-acting-check hud-preview-check; do /bin/bash -n "scripts/$script" || exit 1; done
 
       # The real HUD in the runner's screen session, made to act and read from inside its own
       # process (the W assertions). The captures (the R assertions) are left out here. It is the

@@ -296,6 +296,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let explainer = Explainer()
     // Note popup (dw note): a short explanation beside what it explains, see Note.swift
     let notePopup = NotePopup()
+    // Code previews: the code a link on an explainer page points at, beside the explainer, see CodePreview.swift
+    let codePreviews = CodePreviews()
     // Reading feedback, see Reading.swift: what was read, the sounds that answer it, the layer that celebrates it
     let reading = ReadingStore()
     let sounds = SoundPlayer()
@@ -366,6 +368,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // A click in the explainer puts it over the prompt card too
         explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
         notePopup.attach()
+        codePreviews.attach(to: explainer)
         effects.attach()
         startReading()
         settings.actions["explain.reset"] = { [weak self] in self?.explainer.resetFrame() }
@@ -409,6 +412,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.updateKeyCast()
             self?.stepBorderFade()
             self?.updateActingLabel()
+            self?.codePreviews.tick()
         }
         Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.reloadFeed(force: false) }
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.updateTypingFlag() }
@@ -429,7 +433,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "explain.floating": explainer.applyLevel()
         case "border.performing", "border.width": updatePerformingBorder()
         case "bar.shimmer": applyActingLabelLook()
-        case "explain.zoom": explainer.applyZoom()
+        case "explain.zoom":
+            explainer.applyZoom()
+            codePreviews.applyZoom()
+        case "explain.codePreview": codePreviews.settingChanged()
         case "mirror.visible": updateMirrorVisibility()
         case "mirror.fold": reloadFeed(force: true, keepScroll: true)
         case "mirror.zoom":
@@ -455,6 +462,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         applyAskLook()
         explainer.applyLook()
         notePopup.applyLook()
+        codePreviews.applyLook()
         settingsCard.applyLook()
         updatePerformingBorder()
         applyActingLabelLook()
@@ -659,6 +667,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         settingsButton.isActive = settingsCard.isOpen
         explainer.refresh()
         notePopup.refresh()
+        codePreviews.refresh()
         // A changed mode's line is spoken there, in one sentence with a change of hands
         applyActivity(currentActivity(), modeLine: modeChanged ? status.text : nil)
         updateMirrorVisibility()

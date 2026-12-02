@@ -728,6 +728,88 @@ function startHoverLinks({ native = true } = {}) {
 }
 </script>
 <!-- handout: hover links end -->
+<!-- hud: code links begin -->
+<script>
+// ---- code links ----
+// Why they exist: a page ties its diagrams to the real code with links to the lines on GitHub, and
+// reading one meant a click that brings the browser over the page. The HUD shows the linked code in a
+// panel of its own beside the explainer (the code preview) while the pointer rests on such a link.
+// This script only says which link the pointer is on; the HUD decides everything else, and treats
+// what it is told as data (a page can run any script). It changes nothing in the document, and is not
+// started in a Handout. packages/codepreview loads it from between its two markers for its tests.
+
+/** How long a scroll has been over before the link under a resting pointer is read again: the same as the hover links wait (HOVER_SCROLLED_MS). */
+const CODE_LINK_SCROLLED_MS = 350;
+
+/**
+ * Whether a link may be a code link: a file on GitHub at a commit, tag or branch.
+ *
+ * Only the start of the form is read here. The HUD reads the whole form (owner, repository, ref,
+ * path, lines) and refuses what does not fit, so that one reader decides. Called by
+ * {@link startCodeLinks} for the link under the pointer.
+ *
+ * @param href - The link's `href` attribute as written. The `href` property would resolve `..`
+ *   before the HUD could refuse it.
+ * @returns True when the HUD should be told about the link.
+ *
+ * @example
+ * isCodeLinkHref('https://github.com/acme/shop/blob/main/src/a.ts#L3-L9') // true
+ * isCodeLinkHref('https://github.com/acme/shop/pull/12')                  // false
+ */
+function isCodeLinkHref(href) {
+  return typeof href === 'string' && href.startsWith('https://github.com/') && href.includes('/blob/');
+}
+
+/**
+ * Tell the HUD which code link the pointer is on, and where that link is.
+ *
+ * Why it exists: no hover reaches a page in the HUD (its panel never takes the keyboard), so the HUD
+ * says where the pointer is and the page answers with what is there. Called once by the page's main
+ * script in the HUD; the function it returns is called through `dwPointer` on every pointer move.
+ *
+ * @param post - Sends a message to the HUD: `{type: 'codeLink', href, rect: [left, top, width, height]}`
+ *   (the link's box in CSS pixels of the viewport) when the link or its box changed, and
+ *   `{type: 'codeLink', href: null}` when the pointer left the last one.
+ * @returns `at(x, y)`: the pointer is at that point of the viewport; `at()`: it is gone.
+ *
+ * @example
+ * const codeLinks = startCodeLinks(post);
+ * codeLinks.at(120, 340);
+ */
+function startCodeLinks(post) {
+  /** Where the pointer is, or null when it is gone. */
+  let place = null;
+  /** The last link and box the HUD was told ("" = it was told there is none). */
+  let told = '';
+
+  function at(x, y) {
+    place = x === undefined ? null : { x, y };
+    const under = place && document.elementFromPoint(x, y);
+    const link = under && under.closest ? under.closest('a[href]') : null;
+    const href = link ? link.getAttribute('href') : null;
+    if (!isCodeLinkHref(href)) {
+      if (told !== '') { told = ''; post({ type: 'codeLink', href: null }); }
+      return;
+    }
+    // A link broken over two lines has two boxes: the one the pointer is in is where the link is
+    const box = [...link.getClientRects()].find(b => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom)
+      || link.getBoundingClientRect();
+    const rect = [box.left, box.top, box.width, box.height].map(value => Math.round(value * 10) / 10);
+    const now = `${href}\n${rect.join(',')}`;
+    if (now === told) return;
+    told = now;
+    post({ type: 'codeLink', href, rect });
+  }
+
+  // The page moves under a pointer that stands still: what is under it is read again once the scroll is over
+  let scrolled = 0;
+  const again = () => { if (place) at(place.x, place.y); };
+  addEventListener('scroll', () => { clearTimeout(scrolled); scrolled = setTimeout(again, CODE_LINK_SCROLLED_MS); }, { capture: true, passive: true });
+  addEventListener('resize', again);
+  return { at };
+}
+</script>
+<!-- hud: code links end -->
 <script>
 (async () => {
   const data = JSON.parse(document.getElementById('dw-data').textContent);
@@ -1073,7 +1155,12 @@ function startHoverLinks({ native = true } = {}) {
   }
   tieTexts(content);
   // The Handout's controller starts them there; in the HUD its PagePointer says where the pointer is
-  if (!handout) window.dwPointer = startHoverLinks({ native: !(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dw) }).at;
+  if (!handout) {
+    const hoverLinks = startHoverLinks({ native: !(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dw) });
+    // The same pointer tells the HUD which code link it is on (the code preview)
+    const codeLinks = startCodeLinks(post);
+    window.dwPointer = (x, y) => { hoverLinks.at(x, y); codeLinks.at(x, y); };
+  }
   const report = { type: 'rendered', page: data.n, diagrams: diagrams.length, errors };
   // The Handout's builder requires every library: one that did not load leaves plain text behind
   if (handout) {

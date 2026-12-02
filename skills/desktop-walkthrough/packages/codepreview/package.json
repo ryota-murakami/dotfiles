@@ -1,0 +1,18 @@
+{
+  "name": "@dw/codepreview",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Checks of the Code preview's pages: the rules and the drawing of explainer/code.html, and the code links script of explainer/page.html",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@highlightjs/cdn-assets": "11.12.0",
+    "@types/node": "^26.6.6",
+    "jsdom": "^31.0.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

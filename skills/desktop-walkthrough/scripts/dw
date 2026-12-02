@@ -2514,6 +2514,8 @@ OSA
 prepare_assets() {
   mkdir -p "$EXPLAIN" "$DW_HOME/mirror"
   cp "$SKILL_DIR/explainer/effects.html" "$EXPLAIN/effects.html" 2>/dev/null
+  # The page the Code preview draws a file in (its page is built by the HUD's own panel)
+  cp "$SKILL_DIR/explainer/code.html" "$EXPLAIN/code.html" 2>/dev/null
   # The Mirror's page is built from packages/mirror and committed: the HUD loads this copy
   cp "$SKILL_DIR/packages/mirror/dist/index.html" "$DW_HOME/mirror/index.html" 2>/dev/null
   if [ -f "$DW_HOME/sounds/sounds.json" ] && [ ! "$SKILL_DIR/sounds/synth.py" -nt "$DW_HOME/sounds/sounds.json" ]; then return 0; fi

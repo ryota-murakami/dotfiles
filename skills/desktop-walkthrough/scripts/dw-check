@@ -3673,6 +3673,29 @@ explain_code_cases_pages() {
   else
     fail "audience blocks (exit $code): $out / $(index_keys | tr '\n' ' ')"
   fi
+
+  # Value: protects=prepare_assets puts explainer/code.html beside the explainer's other pages (the Code preview's page the HUD
+  #   loads), without touching the sounds;
+  #   fails_when=the copy is dropped, or taken from another file, so a HUD built with the Code preview opens an empty page;
+  #   why_new=the page did not exist before this change;
+  #   seam=the sounds are marked up to date (a sounds.json newer than synth.py), so that prepare_assets renders nothing and
+  #   the case needs no python3; in_dw's stand-ins;
+  #   no_claim=the page's own contents (the page's tests read them), a HUD that loads it, and the Mirror's copy (its own case);
+  #   stand-ins (none is the real thing): in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and
+  #   sleep (no HUD, no vendor files, no renderer, no pause); a sounds.json the case writes (the sounds are not rendered)
+  # Arrange
+  fresh_state
+  rm -f "$DW_HOME/explain/code.html"
+  mkdir -p "$DW_HOME/sounds"
+  printf '{}\n' > "$DW_HOME/sounds/sounds.json"
+  # Act
+  in_dw prepare_assets
+  # Assert
+  if [ "$code" = 0 ] && cmp -s explainer/code.html "$DW_HOME/explain/code.html"; then
+    pass "prepare_assets copies explainer/code.html to the explainer's folder"
+  else
+    fail "prepare_assets (exit $code: $out): $(ls -la "$DW_HOME/explain/code.html" explainer/code.html 2>&1 | tr '\n' ' ')"
+  fi
 }
 
 # These cases run real git on scratch repositories; a machine without git says so and counts them as not checked
@@ -3684,18 +3707,18 @@ fi
 
 echo "== The checks' arguments"
 # Written by the coverage audit of /gstack-ship.
-# Value: protects=a mistyped option stops scripts/check, hud-unit and hud-acting-check with exit 2, named on
-#   standard error, before anything runs;
+# Value: protects=a mistyped option stops scripts/check, hud-unit, hud-acting-check and hud-preview-check with
+#   exit 2, named on standard error, before anything runs;
 #   fails_when=an arm of a check's argument case is dropped or reordered, so a typo such as --screne runs the checks
 #   without what was asked for;
 #   why_new=no case runs these scripts with an option they do not take: CI and scripts/check pass none, --no-screen
 #   or --screen;
 #   seam=none;
-#   no_claim=-h and the exits of a run (1, 3); byte-for-byte copies of the three scripts stand in for them
-# Arrange: copies of the three scripts in a folder of their own. A check that ignored the option would find
+#   no_claim=-h and the exits of a run (1, 3); byte-for-byte copies of the four scripts stand in for them
+# Arrange: copies of the four scripts in a folder of their own. A check that ignored the option would find
 # nothing to run there, and scripts/check, which runs this file, could not run it again
 mkdir -p "$scratch/arguments/scripts"
-cp scripts/check scripts/hud-unit scripts/hud-acting-check "$scratch/arguments/scripts/"
+cp scripts/check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check "$scratch/arguments/scripts/"
 mistyped=--screne
 # Act
 "$scratch/arguments/scripts/check" "$mistyped" > "$scratch/arguments/check.out" 2> "$scratch/arguments/check.err"
@@ -3704,16 +3727,20 @@ check_code=$?
 unit_code=$?
 "$scratch/arguments/scripts/hud-acting-check" --no-screen "$mistyped" > "$scratch/arguments/acting.out" 2> "$scratch/arguments/acting.err"
 acting_code=$?
+"$scratch/arguments/scripts/hud-preview-check" --keep "$mistyped" > "$scratch/arguments/preview.out" 2> "$scratch/arguments/preview.err"
+preview_code=$?
 # Assert: exit 2, nothing on standard output, and a first line on standard error that names the option
 if [ "$check_code" = 2 ] && [ ! -s "$scratch/arguments/check.out" ] \
   && [ "$(head -n 1 "$scratch/arguments/check.err")" = "check: unknown argument: --screne (it takes --screen and -h)" ] \
   && [ "$unit_code" = 2 ] && [ ! -s "$scratch/arguments/unit.out" ] \
   && [ "$(head -n 1 "$scratch/arguments/unit.err")" = "hud-unit: unknown argument: --screne (it takes none; -h prints this text)" ] \
   && [ "$acting_code" = 2 ] && [ ! -s "$scratch/arguments/acting.out" ] \
-  && [ "$(head -n 1 "$scratch/arguments/acting.err")" = "hud-acting-check: unknown argument: --screne (it takes --no-screen, --keep and -h)" ]; then
-  pass "a mistyped option stops scripts/check, hud-unit and hud-acting-check with exit 2, named on standard error before anything runs"
+  && [ "$(head -n 1 "$scratch/arguments/acting.err")" = "hud-acting-check: unknown argument: --screne (it takes --no-screen, --keep and -h)" ] \
+  && [ "$preview_code" = 2 ] && [ ! -s "$scratch/arguments/preview.out" ] \
+  && [ "$(head -n 1 "$scratch/arguments/preview.err")" = "hud-preview-check: unknown argument: --screne (it takes --captures, --keep and -h)" ]; then
+  pass "a mistyped option stops scripts/check, hud-unit, hud-acting-check and hud-preview-check with exit 2, named on standard error before anything runs"
 else
-  fail "a mistyped option: check exit $check_code, $(head -n 1 "$scratch/arguments/check.err"); hud-unit exit $unit_code, $(head -n 1 "$scratch/arguments/unit.err"); hud-acting-check exit $acting_code, $(head -n 1 "$scratch/arguments/acting.err")"
+  fail "a mistyped option: check exit $check_code, $(head -n 1 "$scratch/arguments/check.err"); hud-unit exit $unit_code, $(head -n 1 "$scratch/arguments/unit.err"); hud-acting-check exit $acting_code, $(head -n 1 "$scratch/arguments/acting.err"); hud-preview-check exit $preview_code, $(head -n 1 "$scratch/arguments/preview.err")"
 fi
 
 # Written by the coverage audit of /gstack-ship.
@@ -3751,40 +3778,47 @@ check_help_code=$?
 unit_help_code=$?
 (cd "$scratch" && arguments/scripts/hud-acting-check -h) > "$scratch/arguments/acting-help.out" 2> "$scratch/arguments/acting-help.err"
 acting_help_code=$?
+(cd "$scratch" && arguments/scripts/hud-preview-check --help) > "$scratch/arguments/preview-help.out" 2> "$scratch/arguments/preview-help.err"
+preview_help_code=$?
 # Assert: exit 0, nothing on standard error, the usage from its first line to the line about -h itself
 if [ "$check_help_code" = 0 ] && [ ! -s "$scratch/arguments/check-help.err" ] \
   && [ "$(head -n 1 "$scratch/arguments/check-help.out")" = "check — static checks for the desktop-walkthrough skill; run before saving or committing it." ] \
   && grep -q '^ *scripts/check -h | --help  *this text$' "$scratch/arguments/check-help.out" \
   && [ "$unit_help_code" = 0 ] && [ ! -s "$scratch/arguments/unit-help.err" ] \
-  && [ "$(head -n 1 "$scratch/arguments/unit-help.out")" = "hud-unit — unit and render tests of the HUD's acting UI (the screen border and the acting label)." ] \
+  && [ "$(head -n 1 "$scratch/arguments/unit-help.out")" = "hud-unit — unit and render tests of the HUD's rules: the acting UI and the code preview." ] \
   && grep -q '^ *scripts/hud-unit -h | --help  *this text$' "$scratch/arguments/unit-help.out" \
   && [ "$acting_help_code" = 0 ] && [ ! -s "$scratch/arguments/acting-help.err" ] \
   && [ "$(head -n 1 "$scratch/arguments/acting-help.out")" = "hud-acting-check — the real HUD, made to act on a scratch state folder, read from inside its own process." ] \
-  && grep -q '^ *scripts/hud-acting-check -h | --help  *this text$' "$scratch/arguments/acting-help.out"; then
-  pass "-h and --help print the usage of scripts/check, hud-unit and hud-acting-check on standard output and exit 0, called by a relative path from another folder"
+  && grep -q '^ *scripts/hud-acting-check -h | --help  *this text$' "$scratch/arguments/acting-help.out" \
+  && [ "$preview_help_code" = 0 ] && [ ! -s "$scratch/arguments/preview-help.err" ] \
+  && [ "$(head -n 1 "$scratch/arguments/preview-help.out")" = "hud-preview-check — the real HUD on a scratch state folder, with code links to rest on, read from inside its own process." ] \
+  && grep -q '^ *scripts/hud-preview-check -h | --help  *this text$' "$scratch/arguments/preview-help.out"; then
+  pass "-h and --help print the usage of scripts/check, hud-unit, hud-acting-check and hud-preview-check on standard output and exit 0, called by a relative path from another folder"
 else
-  fail "-h: check exit $check_help_code, $(head -n 1 "$scratch/arguments/check-help.out") / $(head -n 1 "$scratch/arguments/check-help.err"); hud-unit exit $unit_help_code, $(head -n 1 "$scratch/arguments/unit-help.out") / $(head -n 1 "$scratch/arguments/unit-help.err"); hud-acting-check exit $acting_help_code, $(head -n 1 "$scratch/arguments/acting-help.out") / $(head -n 1 "$scratch/arguments/acting-help.err")"
+  fail "-h: check exit $check_help_code, $(head -n 1 "$scratch/arguments/check-help.out") / $(head -n 1 "$scratch/arguments/check-help.err"); hud-unit exit $unit_help_code, $(head -n 1 "$scratch/arguments/unit-help.out") / $(head -n 1 "$scratch/arguments/unit-help.err"); hud-acting-check exit $acting_help_code, $(head -n 1 "$scratch/arguments/acting-help.out") / $(head -n 1 "$scratch/arguments/acting-help.err"); hud-preview-check exit $preview_help_code, $(head -n 1 "$scratch/arguments/preview-help.out") / $(head -n 1 "$scratch/arguments/preview-help.err")"
 fi
 
 echo "== A check whose build fails"
 # Written by the coverage audit of /gstack-ship.
-# Value: protects=a hud-unit or hud-acting-check build that fails says so first in its S2 line, shows the compiler's
-#   errors, ends on its counts line and exits 1;
+# Value: protects=a hud-unit, hud-acting-check or hud-preview-check build that fails says so first in its S2 line,
+#   shows the compiler's errors, ends on its counts line and exits 1;
 #   fails_when=the S2 branch loses its counts line, prints the log after it or stops exiting 1, so a broken build ends
 #   on a compiler line or passes in scripts/check;
 #   why_new=every run in CI and scripts/check builds clean, so nothing reaches the S2 branch of either script;
 #   seam=none;
 #   no_claim=S1 (no swiftc) and the HUD's own compiler errors; copies of the scripts beside a hud folder whose one
-#   file is not Swift stand in
+#   file is not Swift stand in. Away from the screen (CI, another user over ssh) hud-preview-check says "not
+#   checked" before it builds: there the case holds it to that line and exit 3
 if ! command -v swiftc >/dev/null 2>&1; then
-  unchecked "a failed build of hud-unit or hud-acting-check ends on its counts line with exit 1 (swiftc is not installed)"
+  unchecked "a failed build of hud-unit, hud-acting-check or hud-preview-check ends on its counts line with exit 1 (swiftc is not installed)"
 else
-  # Arrange: copies of the two scripts beside a hud folder whose rules are not Swift
+  # Arrange: copies of the three scripts beside a hud folder whose rules are not Swift
   broken="$scratch/broken-build"
-  mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting"
-  cp scripts/hud-unit scripts/hud-acting-check "$broken/scripts/"
+  mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
+  cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
-  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud-tests/support/Report.swift hud-tests/unit/main.swift hud-tests/acting/main.swift; do
+  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud-tests/support/Report.swift \
+    hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
     : > "$broken/$empty"
   done
   # Act
@@ -3792,8 +3826,22 @@ else
   unit_build_code=$?
   "$broken/scripts/hud-acting-check" --no-screen > "$broken/acting.out" 2>&1
   acting_build_code=$?
+  "$broken/scripts/hud-preview-check" > "$broken/preview.out" 2>&1
+  preview_build_code=$?
+  # hud-preview-check reaches its build only at the screen; elsewhere its last line says it could not look
+  preview_build=wrong
+  if [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ]; then
+    if [ "$preview_build_code" = 1 ] \
+      && [ "$(head -n 1 "$broken/preview.out")" = "  ✗ S2 build: swiftc failed, expected the HUD and the check to compile; the compiler's errors follow" ] \
+      && grep -q 'ActingRules\.swift:1:[0-9]*: error' "$broken/preview.out" \
+      && tail -n 1 "$broken/preview.out" | grep -q '^hud-preview-check: 1 of 1 failed in [0-9][0-9]*\.0 s$'; then
+      preview_build=right
+    fi
+  elif [ "$preview_build_code" = 3 ] && tail -n 1 "$broken/preview.out" | grep -q '^hud-preview-check: not checked: N2, '; then
+    preview_build=right
+  fi
   # Assert: exit 1, the S2 line first, the compiler's error on the file that is not Swift, the counts line last
-  if [ "$unit_build_code" = 1 ] \
+  if [ "$unit_build_code" = 1 ] && [ "$preview_build" = right ] \
     && [ "$(head -n 1 "$broken/unit.out")" = "  ✗ S2 build: swiftc failed, expected the tests to compile; the compiler's errors follow" ] \
     && grep -q 'ActingRules\.swift:1:[0-9]*: error' "$broken/unit.out" \
     && tail -n 1 "$broken/unit.out" | grep -q '^hud-unit: 1 of 1 failed in [0-9][0-9]*\.0 s$' \
@@ -3801,9 +3849,9 @@ else
     && [ "$(head -n 1 "$broken/acting.out")" = "  ✗ S2 build: swiftc failed, expected the HUD and the check to compile; the compiler's errors follow" ] \
     && grep -q 'ActingRules\.swift:1:[0-9]*: error' "$broken/acting.out" \
     && tail -n 1 "$broken/acting.out" | grep -q '^hud-acting-check: 1 of 1 failed in [0-9][0-9]*\.0 s$'; then
-    pass "a failed build of hud-unit or hud-acting-check says so first, shows the compiler's errors, ends on its counts line and exits 1"
+    pass "a failed build of hud-unit, hud-acting-check or hud-preview-check says so first, shows the compiler's errors, ends on its counts line and exits 1"
   else
-    fail "a failed build: hud-unit exit $unit_build_code, $(head -n 1 "$broken/unit.out") / $(tail -n 1 "$broken/unit.out"); hud-acting-check exit $acting_build_code, $(head -n 1 "$broken/acting.out") / $(tail -n 1 "$broken/acting.out")"
+    fail "a failed build: hud-unit exit $unit_build_code, $(head -n 1 "$broken/unit.out") / $(tail -n 1 "$broken/unit.out"); hud-acting-check exit $acting_build_code, $(head -n 1 "$broken/acting.out") / $(tail -n 1 "$broken/acting.out"); hud-preview-check exit $preview_build_code, $(head -n 1 "$broken/preview.out") / $(tail -n 1 "$broken/preview.out")"
   fi
 fi
 
@@ -3824,7 +3872,7 @@ else
   failing="$scratch/failing-unit"
   mkdir -p "$failing/scripts" "$failing/hud" "$failing/hud-tests/support" "$failing/hud-tests/unit"
   cp scripts/hud-unit "$failing/scripts/"
-  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift "$failing/hud/"
+  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift "$failing/hud/"
   cp hud-tests/support/*.swift "$failing/hud-tests/support/"
   cat > "$failing/hud-tests/unit/main.swift" <<'SWIFT'
 import Foundation
@@ -3894,6 +3942,51 @@ else
       pass "the acting check's program refuses a folder without this run's marker and a folder a live HUD uses, and leaves both as they were"
     else
       fail "S3 on a folder that is not its own: no marker exit $no_marker_code, $(head -n 1 "$refused/no-marker.out"); live HUD exit $live_code, $(head -n 1 "$refused/live.out")"
+    fi
+  fi
+fi
+
+echo "== The preview check's program on a folder that is not its own"
+# Value: protects=the preview check's program refuses a folder without this run's marker and a folder a live HUD
+#   uses: S3 fails, exit 1, no HUD starts, and the folder is as it was;
+#   fails_when=one of S3's guards is dropped or loosened, so the program could start a HUD on somebody's state folder
+#   and remove that folder after a pass;
+#   why_new=the program has its own copy of the guards (hud-tests/preview/main.swift), and every run goes through
+#   scripts/hud-preview-check, which hands it a new folder with its marker;
+#   seam=none;
+#   no_claim=a first argument that is a flag and settings that arm a shortcut, as for the acting check's program
+if ! command -v swiftc >/dev/null 2>&1; then
+  unchecked "the preview check's program refuses a folder that is not its own (swiftc is not installed)"
+else
+  # Arrange: the program as the script builds it (unoptimised: the guards run before any HUD exists)
+  refused="$scratch/refused-preview"
+  mkdir -p "$refused/no-marker" "$refused/live"
+  program_sources=()
+  for file in hud/*.swift; do
+    [ "$file" = hud/main.swift ] || program_sources+=("$file")
+  done
+  if ! swiftc -swift-version 5 "${program_sources[@]}" hud-tests/support/*.swift hud-tests/preview/*.swift -o "$refused/program" 2> "$refused/build.log"; then
+    fail "the preview check's program did not build: $(head -n 3 "$refused/build.log" | tr '\n' ' ')"
+  else
+    # One folder holds somebody's file and no marker; the other holds this run's marker, quiet settings and
+    # the pid of a live process (this script's own)
+    printf 'somebody else wrote this\n' > "$refused/no-marker/note.txt"
+    printf 'run-of-this-case\n' > "$refused/live/.hud-preview-check"
+    printf '{"hud.toggleKey": 0, "stop.hotkey": 0}\n' > "$refused/live/settings.json"
+    printf '%s\n' "$$" > "$refused/live/hud.pid"
+    # Act
+    HUD_PREVIEW_CHECK_RUN=run-of-this-case "$refused/program" "$refused/no-marker" > "$refused/no-marker.out" 2>&1
+    no_marker_code=$?
+    HUD_PREVIEW_CHECK_RUN=run-of-this-case "$refused/program" "$refused/live" > "$refused/live.out" 2>&1
+    live_code=$?
+    # Assert: S3 fails and names the reason, exit 1, and neither folder lost or gained a file
+    if [ "$no_marker_code" = 1 ] && grep -q "^  ✗ S3 .*: no marker of this run in $refused/no-marker, expected" "$refused/no-marker.out" \
+      && [ "$(ls -A "$refused/no-marker")" = note.txt ] \
+      && [ "$live_code" = 1 ] && grep -q "^  ✗ S3 .*: a HUD is running on $refused/live (process $$), expected a folder no HUD uses" "$refused/live.out" \
+      && [ "$(ls -A "$refused/live" | tr '\n' ' ')" = ".hud-preview-check hud.pid settings.json " ]; then
+      pass "the preview check's program refuses a folder without this run's marker and a folder a live HUD uses, and leaves both as they were"
+    else
+      fail "S3 of the preview check on a folder that is not its own: no marker exit $no_marker_code, $(head -n 1 "$refused/no-marker.out"); live HUD exit $live_code, $(head -n 1 "$refused/live.out")"
     fi
   fi
 fi
