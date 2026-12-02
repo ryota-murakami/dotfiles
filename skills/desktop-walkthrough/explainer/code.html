@@ -28,6 +28,16 @@
   /* The rows, or the two rows of a notice: 6px above and below, nothing else vertical. As wide as the
      longest row, so the tint of a linked row reaches the end of what scrolls sideways */
   #rows { width: max-content; min-width: 100%; margin: 0; padding: 6px 0; }
+  /* The view opens with a whole row at its top, 6px under its edge, and ends 6px under a whole row.
+     Those two bands stay empty: without them they would show the cut edge of the row before and of
+     the row after. They take no click. Under the note the upper one starts where the note ends */
+  #rows::before, #rows::after {
+    content: ""; position: fixed; left: 0; right: 0; z-index: 2; height: 6px;
+    background: #0d1117; pointer-events: none;
+  }
+  #rows::before { top: 0; }
+  #rows::after { bottom: 0; }
+  #note + #rows::before { top: 20px; }
 
   /* One row of the file: exactly 20px high, however its text looks */
   .row { display: block; height: 20px; white-space: pre; }
@@ -59,7 +69,7 @@
   .notice-hint { color: #8b949e; }
 
   /* The note: one row above the code that stays while the code scrolls, down or sideways. Opaque,
-     over the number cells. It is out of the flow, so the rows leave it its 20px */
+     over the number cells and the band under it. It is out of the flow, so the rows leave it its 20px */
   #note {
     position: fixed; top: 0; left: 0; right: 0; z-index: 3; box-sizing: border-box; height: 20px; padding: 0 14px;
     background: #161b22; box-shadow: 0 1px 0 rgba(240, 246, 252, .1); color: #e3b341;

@@ -487,6 +487,36 @@ describe('the numbers the HUD sizes the panel by, as the stylesheet states them'
     expect(rowsUnderNote['margin-top']).toBe('20px')
   })
 
+  // Value: protects=the 6 px above the first row of the view and under its last row stay empty, so
+  // a preview that opens on a row shows no cut edge of the row before it or after it;
+  // fails_when=a band is removed, loses its height, its opaque page colour or its fixed place at
+  // the view's edge, takes clicks, drops under the sticky number cells, covers the note, or does
+  // not start under the note when there is one; no_claim=how the bands look in a web view
+  test('the 6px above the first row and under the last row of the view are empty bands that take no click', () => {
+    // Arrange: the page's stylesheet
+
+    // Act
+    const bands = declarationsOf(css, '#rows::before, #rows::after')
+    const upper = declarationsOf(css, '#rows::before')
+    const lower = declarationsOf(css, '#rows::after')
+    const upperUnderNote = declarationsOf(css, '#note + #rows::before')
+    const num = declarationsOf(css, '.num')
+    const note = declarationsOf(css, '#note')
+
+    // Assert
+    expect(bands['content']).toBe('""')
+    expect(bands['position']).toBe('fixed')
+    expect([bands['left'], bands['right']]).toEqual(['0', '0'])
+    expect(bands['height']).toBe('6px')
+    expect(bands['background']).toBe('#0d1117')
+    expect(bands['pointer-events']).toBe('none')
+    expect(Number(bands['z-index'])).toBeGreaterThan(Number(num['z-index']))
+    expect(Number(bands['z-index'])).toBeLessThan(Number(note['z-index']))
+    expect(upper['top']).toBe('0')
+    expect(lower['bottom']).toBe('0')
+    expect(upperUnderNote['top']).toBe('20px')
+  })
+
   // Value: protects=a notice is two rows of 20 px in the system font, the first at full strength and
   // the second dimmed; fails_when=a notice row's height, font or colour changes, or the HUD's 2 x 20
   // sizing no longer fits; no_claim=how the Japanese text wraps (it never does: white-space is pre)
