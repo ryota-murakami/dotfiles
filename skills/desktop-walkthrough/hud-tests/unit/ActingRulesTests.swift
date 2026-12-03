@@ -1,5 +1,6 @@
 // Unit tests of hud/ActingRules.swift: the label's dots and band (U1 to U8), the end of the bar
-// (U9, U10), and what shows and what is said while the walkthrough acts (U18 to U21).
+// (U9, U10), what shows and what is said while the walkthrough acts (U18 to U21), and which state
+// the bar shows between two stretches of a walkthrough (U71 to U77).
 // Each test is named by what the user sees and compares with hard-coded values.
 import Foundation
 
@@ -189,5 +190,113 @@ func actingRuleTests(_ report: TestReport) {
             "入力中のため、エージェントの画面操作は待機しています", "Claude が Mac を操作します。Safari を開きます", "Claude が Mac を操作します",
             "入力中のため、エージェントの画面操作は待機しています", "nothing",
         ], "lines for: taking, giving back, no change while acting, no change at rest; typing takes the Mac away, typing ends while acting (with and without a status line), a mode changes at rest (with and without a line)")
+    }
+}
+
+/// U71 to U77: between two stretches of a walkthrough the bar says Claude is preparing, not
+/// その他作業中, and nowhere else.
+func activityRuleTests(_ report: TestReport) {
+    /// The moment of the last dw action in every test below.
+    let actedAt = Date(timeIntervalSinceReferenceDate: 0)
+
+    // Value: protects=other work 6 s after a dw action shows "Claude preparing" instead of ⚙ その他作業中;
+    //   fails_when=the bar falls back to その他作業中, or keeps saying Claude using Mac, once the hold ends;
+    //   no_claim=that the HUD calls the rule (W29 does)
+    report.test("U71", "the bar says Claude preparing once the six-second hold after a dw action ends") { expect in
+        // Arrange
+        let now = actedAt.addingTimeInterval(6.0)
+        // Act
+        let step = ActivityRule.step(raw: .other, lastPerformingAt: actedAt, now: now, bridge: true)
+        // Assert
+        expect.equal(step.shown, .preparing, "state 6.0 s after a dw action")
+        expect.equal(step.lastPerformingAt, actedAt, "the dw action is kept")
+    }
+
+    // Value: protects=the hold after a dw action is as before: Claude using Mac, the border and 停止 stay for 6 s;
+    //   fails_when=the preparing state cuts the hold short, for other work or for a skill edit;
+    //   no_claim=none beyond protects
+    report.test("U72", "the bar still says Claude using Mac within six seconds of a dw action") { expect in
+        // Arrange
+        let now = actedAt.addingTimeInterval(5.9)
+        // Act
+        let other = ActivityRule.step(raw: .other, lastPerformingAt: actedAt, now: now, bridge: true).shown
+        let skill = ActivityRule.step(raw: .skill, lastPerformingAt: actedAt, now: now, bridge: true).shown
+        let acting = ActivityRule.step(raw: .performing, lastPerformingAt: actedAt, now: now, bridge: true)
+        // Assert
+        expect.equal([other, skill], [.performing, .performing], "other work and a skill edit 5.9 s after a dw action")
+        expect.equal(acting.shown, .performing, "a dw action")
+        expect.equal(acting.lastPerformingAt, now, "a dw action is remembered at its own moment")
+    }
+
+    // Value: protects=work with no dw action since the last wait or stop still says ⚙ その他作業中;
+    //   fails_when=plain work outside a walkthrough is shown as Claude preparing;
+    //   no_claim=none beyond protects
+    report.test("U73", "plain work with no dw action since the last wait still says その他作業中") { expect in
+        // Arrange
+        let now = actedAt.addingTimeInterval(60)
+        // Act
+        let step = ActivityRule.step(raw: .other, lastPerformingAt: nil, now: now, bridge: true)
+        // Assert
+        expect.equal(step.shown, .other, "state of other work with no dw action")
+        expect.equal(step.lastPerformingAt, nil, "no dw action is made up")
+    }
+
+    // Value: protects=a skill edit in the middle of a walkthrough shows スキル更新中, and other work after it is
+    //   Claude preparing again;
+    //   fails_when=the skill edit forgets the dw action, so the next preparation reads その他作業中;
+    //   no_claim=none beyond protects
+    report.test("U74", "after a skill edit mid-walkthrough the bar goes back to Claude preparing") { expect in
+        // Arrange
+        let acted = ActivityRule.step(raw: .performing, lastPerformingAt: nil, now: actedAt, bridge: true)
+        // Act
+        let skill = ActivityRule.step(raw: .skill, lastPerformingAt: acted.lastPerformingAt, now: actedAt.addingTimeInterval(10), bridge: true)
+        let other = ActivityRule.step(raw: .other, lastPerformingAt: skill.lastPerformingAt, now: actedAt.addingTimeInterval(20), bridge: true)
+        // Assert
+        expect.equal([acted.shown, skill.shown, other.shown], [.performing, .skill, .preparing],
+                     "a dw action, a skill edit 10 s later, other work 20 s later")
+    }
+
+    // Value: protects=a wait (待機中) or a stop ends the stretch: other work after either says ⚙ その他作業中;
+    //   fails_when=the dw action survives a wait or a stop, so the next turn's plain work reads Claude preparing;
+    //   no_claim=that the bridge reports the end of a turn as a wait (the bridge's own tests do)
+    report.test("U75", "a wait or a stop ends the walkthrough stretch: plain work after it says その他作業中") { expect in
+        // Arrange
+        let later = actedAt.addingTimeInterval(30), after = actedAt.addingTimeInterval(40)
+        // Act
+        let waited = ActivityRule.step(raw: .waiting, lastPerformingAt: actedAt, now: later, bridge: true)
+        let afterWait = ActivityRule.step(raw: .other, lastPerformingAt: waited.lastPerformingAt, now: after, bridge: true)
+        let stopped = ActivityRule.step(raw: .stopped, lastPerformingAt: actedAt, now: later, bridge: true)
+        let afterStop = ActivityRule.step(raw: .other, lastPerformingAt: stopped.lastPerformingAt, now: after, bridge: true)
+        // Assert
+        expect.equal([waited.shown, afterWait.shown], [.waiting, .other], "a wait, then other work")
+        expect.equal([stopped.shown, afterStop.shown], [.stopped, .other], "a stop, then other work")
+    }
+
+    // Value: protects=without the bridge (no turns) the bar never says Claude preparing;
+    //   fails_when=a HUD without the bridge says Claude preparing for ever after its first dw action;
+    //   no_claim=none beyond protects
+    report.test("U76", "without the bridge the bar never says Claude preparing") { expect in
+        // Arrange
+        let now = actedAt.addingTimeInterval(60)
+        // Act
+        let step = ActivityRule.step(raw: .other, lastPerformingAt: actedAt, now: now, bridge: false)
+        // Assert
+        expect.equal(step.shown, .other, "state of other work 60 s after a dw action, without the bridge")
+    }
+
+    // Value: protects=the preparing plate shows only while preparing, on a bar wide enough, away from the notch,
+    //   and typing in the Mirror does not hide it;
+    //   fails_when=any of the five rows is inverted;
+    //   no_claim=which badge shows in its place (W31 reads that)
+    report.test("U77", "the preparing plate shows only while preparing, on a bar wide enough, away from the notch") { expect in
+        // Arrange
+        let cases: [(preparing: Bool, fits: Bool, underNotch: Bool)] = [
+            (true, true, false), (true, false, false), (true, true, true), (false, true, false), (false, false, true),
+        ]
+        // Act
+        let shows = cases.map { ActingRule.showsPreparingLabel(preparing: $0.preparing, fits: $0.fits, underNotch: $0.underNotch) }
+        // Assert
+        expect.equal(shows, [true, false, false, false, false],
+                     "plate while preparing with room, on a narrow bar, under the notch; at rest; at rest on a narrow bar under the notch")
     }
 }

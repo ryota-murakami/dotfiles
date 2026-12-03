@@ -13,6 +13,7 @@ private let pixelTests: [(id: String, name: String)] = [
     ("R4", "on screen the plate is opaque and dark, 145 points wide, and ends 8 points before the red stop button"),
     ("R6", "on screen the live label follows the clock: the band in the middle at 0.6 seconds, nothing lit at 1.7 seconds"),
     ("R5", "on screen the bar at rest holds no plate and no stop button"),
+    ("R7", "on screen, while the agent prepares, the dark plate starts where the acting plate started, with no stop button and no border window"),
 ]
 
 extension ActingCheck {
@@ -161,6 +162,43 @@ extension ActingCheck {
         report.record(pixelTests[6].id, pixelTests[6].name, r5)
     }
 
+    /// R7, while the agent prepares its next stretch (phase I, Preparing.swift).
+    ///
+    /// Value: protects=on screen the dark plate starts where the acting plate started, with no red stop button and no
+    ///   border window; fails_when=no plate, a plate elsewhere, red where 停止 was, or a border window on screen;
+    ///   no_claim=Retina scale (the VM is 1x and has no notch)
+    func preparingPixels() {
+        guard capturesAllowed else { return }
+        // Arrange: where the preparing plate is, and where the acting plate and the stop button are
+        // laid out (hidden, they keep their frames)
+        var r7 = Expectation()
+        let plate = pixelRect(of: hud.preparingLabel), acting = pixelRect(of: hud.actingLabel), stop = pixelRect(of: hud.stopButton)
+        spin(0.3)
+        // Act
+        if let picture = capture(hud.panel, as: "bar-preparing") {
+            let scale = Double(picture.width) / Double(max(1, hud.panel.frame.width))
+            let middle = Int((plate.minY + plate.maxY) / 2)
+            func isPlate(_ x: Double) -> Bool {
+                let colour = picture.colour(Int(x), middle)
+                return colour.alpha == 255 && abs(colour.red - 25) <= 12 && abs(colour.green - 31) <= 12 && abs(colour.blue - 47) <= 12
+            }
+            // Assert
+            r7.near(plate.minX, acting.minX, within: scale / 2, "left end of the preparing plate against the acting plate's, in pixels")
+            r7.isTrue(isPlate(plate.minX + 4 * scale), found: "4 pt inside the plate's left end: \(picture.colour(Int(plate.minX + 4 * scale), middle))",
+                      expected: "opaque and within 12 per channel of 25, 31, 47")
+            r7.isTrue(isPlate(plate.maxX - 4 * scale), found: "4 pt inside the plate's right end: \(picture.colour(Int(plate.maxX - 4 * scale), middle))",
+                      expected: "opaque and within 12 per channel of 25, 31, 47")
+            r7.isTrue(!isPlate(plate.minX - 3 * scale), found: "3 pt left of the plate: the plate's colour", expected: "the bar, not the plate")
+            let wasButton = picture.colour(Int(stop.minX + 8 * scale), middle)
+            r7.isTrue(!(wasButton.red >= 150 && wasButton.green <= 110 && wasButton.blue <= 110), found: "where the stop button is laid out: \(wasButton)",
+                      expected: "no red")
+        } else {
+            r7.isTrue(false, found: "no capture of the bar's window", expected: "a picture of the bar")
+        }
+        r7.equal(bordersOnScreen, 0, "border windows on screen while preparing")
+        report.record(pixelTests[7].id, pixelTests[7].name, r7)
+    }
+
     // MARK: captures
 
     /// Capture one of the HUD's own windows by its window number.
@@ -212,7 +250,7 @@ extension ActingCheck {
     /// channel of any pixel of each fifth, within the plate's rows.
     private func zones(of picture: PixelGrid, plate: (minX: Double, maxX: Double, minY: Double, maxY: Double), scale: Double) -> [Int] {
         let first = plate.minX + TrailingSlot.plateInset * scale
-        let width = ActingLabel.textWidth * scale
+        let width = hud.actingLabel.textWidth * scale
         return (0..<5).map { index in
             var brightest = 0
             for x in Int(first + width * Double(index) / 5)..<Int(first + width * Double(index + 1) / 5) {

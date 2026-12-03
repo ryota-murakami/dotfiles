@@ -1,6 +1,6 @@
 // Status bar of the HUD: building, placing and resizing it, click-through, colours and the change
-// effect; the trailing slot with the acting label, the stop button and the state badge, and who has
-// the Mac (applyActivity). Methods of the HUD class; its stored views and the timers that call these
+// effect; the trailing slot with the acting label, the preparing label, the stop button and the state
+// badge, and who has the Mac (applyActivity). Methods of the HUD class; its stored views and the timers that call these
 // are in HUD.swift.
 import AppKit
 import QuartzCore
@@ -182,11 +182,14 @@ extension HUD {
         askButton.activeFill = NSColor.systemOrange.withAlphaComponent(0.35)
         askButton.isHidden = true
         statusIcon.imageScaling = .scaleNone
-        // The acting label reads the HUD's clock and follows its settings; it shows only while the agent has the Mac
-        actingLabel.now = { [unowned self] in self.actingClock() }
-        actingLabel.isHidden = true
+        // The two labels read the HUD's clock and follow its settings; the acting label shows only while
+        // the agent has the Mac, the preparing label only between two stretches of a walkthrough
+        for plate in [actingLabel, preparingLabel] {
+            plate.now = { [unowned self] in self.actingClock() }
+            plate.isHidden = true
+        }
         applyActingLabelLook()
-        for v in [grip, statusIcon, label, askButton, explainButton, mirrorButton, settingsButton, divider, actingLabel, stopButton, stateBadge, resizeHandle] as [NSView] {
+        for v in [grip, statusIcon, label, askButton, explainButton, mirrorButton, settingsButton, divider, actingLabel, preparingLabel, stopButton, stateBadge, resizeHandle] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             box.addSubview(v)
         }
@@ -195,6 +198,7 @@ extension HUD {
         //
         //             |<------------------ slot: 241 ------------------>|
         // acting:    … [settings] | [ Claude using Mac... ] 8 [■ 停止   ]
+        // preparing: … [settings] | [ Claude preparing... ]       99 empty
         // stopped:   … [settings] |          153 empty        [↩ 解除   ]
         // otherwise: … [settings] |     109 empty     [⏸ 待機中         ]
         //                         ^ the divider does not move
@@ -260,8 +264,15 @@ extension HUD {
             // stop button alone: hidden on a bar too narrow for it, it never constrains the slot
             actingLabel.trailingAnchor.constraint(equalTo: stopButton.leadingAnchor, constant: -CGFloat(TrailingSlot.gap)),
             actingLabel.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            actingLabel.widthAnchor.constraint(equalToConstant: ActingLabel.plateWidth),
+            actingLabel.widthAnchor.constraint(equalToConstant: actingLabel.plateWidth),
             actingLabel.heightAnchor.constraint(equalTo: stopButton.heightAnchor),
+            // The preparing plate starts where the acting plate starts on a bar with room for both
+            // (the slot is then the acting plate, the gap and the stop button): "Claude" stays in place
+            // from acting to preparing, and only the words after it and the stop button change
+            preparingLabel.leadingAnchor.constraint(equalTo: trailingSlot.leadingAnchor),
+            preparingLabel.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            preparingLabel.widthAnchor.constraint(equalToConstant: preparingLabel.plateWidth),
+            preparingLabel.heightAnchor.constraint(equalTo: stopButton.heightAnchor),
             resizeHandle.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             resizeHandle.topAnchor.constraint(equalTo: box.topAnchor),
             resizeHandle.bottomAnchor.constraint(equalTo: box.bottomAnchor),
@@ -324,11 +335,12 @@ extension HUD {
         statusIcon.symbolConfiguration = .init(pointSize: label.font.pointSize, weight: .semibold)
         // The slot is wide enough for the plate beside the stop button when the bar has the room; on
         // a narrower bar the label is left out and the slot is the badge's width in every state
-        let plate = Double(ActingLabel.plateWidth)
+        let plate = Double(actingLabel.plateWidth)
         actingLabelFits = TrailingSlot.labelFits(barWidth: Double(panel.frame.width), plateWidth: plate)
         slotWidth?.constant = CGFloat(TrailingSlot.width(plateWidth: plate, labelFits: actingLabelFits))
         // At once, not on the next tick: a plate left showing would lie over the buttons of a bar made narrower
         updateActingLabelVisibility()
+        updatePreparingLabelVisibility()
     }
 
     /// The bar's tint over its material: as dark as the user chose (opaque while "Reduce
@@ -475,19 +487,14 @@ extension HUD {
     /// What the session is doing right now, held steady: between two performed steps the agent often
     /// reads or checks something for a second or two, and a stop button and a screen border that
     /// blink off and on would say "you may use the Mac" when the next key press is a moment away.
-    /// So "acting" lasts a few seconds past its last sign, unless the agent has started to wait.
+    /// So "acting" lasts a few seconds past its last sign, unless the agent has started to wait. Other
+    /// work after that, until a wait or a stop, is the agent preparing its next stretch.
     ///
     /// @returns The state for the bar's trailing end and the screen border (see {@link Activity}).
     func currentActivity() -> Activity {
-        let raw = rawActivity()
-        let now = Date()
-        if raw == .performing { lastPerformingAt = now }
-        // Waiting and stopped mean it: the agent will not touch the screen until the user acts. They
-        // end the hold too: other work that follows them is no pause between two performed steps,
-        // and showing it as acting would say (and tell VoiceOver) that the agent took the Mac
-        if raw == .waiting || raw == .stopped { lastPerformingAt = nil }
-        if raw == .other || raw == .skill, let last = lastPerformingAt, now.timeIntervalSince(last) < 6 { return .performing }
-        return raw
+        let step = ActivityRule.step(raw: rawActivity(), lastPerformingAt: lastPerformingAt, now: Date(), bridge: modBusy != nil)
+        lastPerformingAt = step.lastPerformingAt
+        return step.shown
     }
 
     /// The state as the files say it this instant, from the bridge's turn state, the class of its
@@ -518,8 +525,8 @@ extension HUD {
     }
 
     /// Show who has the Mac: the border and the acting label while the agent has it, the stop button
-    /// while the walkthrough acts (or was stopped), the state badge otherwise; and say a change of
-    /// hands to VoiceOver.
+    /// while the walkthrough acts (or was stopped), the preparing label between two stretches of a
+    /// walkthrough, the state badge otherwise; and say a change of hands to VoiceOver.
     ///
     /// Called by {@link HUD.refresh} on every tick. The border and the label are worked out again
     /// each time, because the mode, the bar's width and the notch change what shows while the state
@@ -538,11 +545,32 @@ extension HUD {
         let handoff = ActingRule.handoff(performing: activity == .performing, typing: lastMode == "typing")
         if let line = ActingRule.spokenLine(before: lastHandoff, after: handoff, modeLine: modeLine) { announce(line) }
         lastHandoff = handoff
-        guard changed else { return }
-        let button = activity == .performing || activity == .stopped
-        stopButton.isHidden = !button
-        stateBadge.isHidden = button
-        if !button { stateBadge.show(activity) }
+        if changed {
+            let button = activity == .performing || activity == .stopped
+            stopButton.isHidden = !button
+            stateBadge.isHidden = button
+            if !button { stateBadge.show(activity) }
+        }
+        // Every tick, after the switches above: the preparing plate and the badge share a place, and
+        // the bar's width and the notch, not the state alone, decide between them
+        updatePreparingLabelVisibility()
+    }
+
+    /// Show the preparing plate while the agent prepares the next stretch of a walkthrough and the
+    /// plate has room in a place that can be read; the state badge (その他作業中) stands in otherwise.
+    ///
+    /// Called by {@link HUD.applyActivity} on every refresh tick and by {@link HUD.layoutBarForHeight}
+    /// when the bar's frame changes. {@link ActingRule.showsPreparingLabel} decides.
+    func updatePreparingLabelVisibility() {
+        let plate = screenRect(of: preparingLabel)
+        let underNotch = notchRect().map { ActingRule.underNotch(plate: plate, notch: $0, margin: ActingRule.notchMargin) } ?? false
+        let preparing = lastActivity == .preparing
+        let shows = ActingRule.showsPreparingLabel(preparing: preparing, fits: actingLabelFits, underNotch: underNotch)
+        // Set only on a change: the label's light starts over each time it appears
+        if preparingLabel.isHidden == shows { preparingLabel.isHidden = !shows }
+        // While preparing the badge takes the place of a plate without room; in every other state
+        // applyActivity has set it
+        if preparing, stateBadge.isHidden != shows { stateBadge.isHidden = shows }
     }
 
     /// Show the acting label's plate while the agent has the Mac and the plate has room in a place
@@ -559,21 +587,26 @@ extension HUD {
         if actingLabel.isHidden == shows { actingLabel.isHidden = !shows }
     }
 
-    /// Ask the acting label for its next frame. Called by the fast timer.
+    /// Ask the acting label and the preparing label for their next frame. Called by the fast timer;
+    /// a hidden label asks for none.
     func updateActingLabel() {
         // Hidden with the HUD's shortcut: nothing is drawn again while nobody can see it
         guard !hudHidden else { return }
         actingLabel.advance()
+        preparingLabel.advance()
     }
 
-    /// Give the acting label its form: whether its light and dots run (the setting `bar.shimmer`,
-    /// "Reduce motion"), and "Increase contrast".
+    /// Give the acting label and the preparing label their form: whether their light and dots run
+    /// (the setting `bar.shimmer`, "Reduce motion"), and "Increase contrast".
     ///
     /// Called when the bar is built, when the setting changes ({@link HUD.applySetting}) and when a
     /// display setting changes ({@link HUD.applyDisplayOptions}).
     func applyActingLabelLook() {
-        actingLabel.animates = ActingTiming.animates(settingOn: settings.isOn("bar.shimmer"), reduceMotion: DisplayOptions.reduceMotion)
-        actingLabel.increaseContrast = DisplayOptions.increaseContrast
+        let animates = ActingTiming.animates(settingOn: settings.isOn("bar.shimmer"), reduceMotion: DisplayOptions.reduceMotion)
+        for plate in [actingLabel, preparingLabel] {
+            plate.animates = animates
+            plate.increaseContrast = DisplayOptions.increaseContrast
+        }
     }
 
     /// The chat button: bring the mirror here when it is open on another desktop, otherwise show or hide it.

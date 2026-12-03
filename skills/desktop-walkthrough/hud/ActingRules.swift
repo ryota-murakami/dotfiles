@@ -1,7 +1,81 @@
-// Rules of the acting UI as plain functions: how the acting label's light and dots run, when the
-// screen border and the label show, what VoiceOver hears, and how wide the end of the bar is.
+// Rules of the acting UI as plain functions: which state the bar shows, how the acting label's light
+// and dots run, when the screen border and the labels show, what VoiceOver hears, and how wide the
+// end of the bar is.
 // Foundation only: scripts/hud-unit compiles this file without the rest of the HUD (hud-tests/unit).
 import Foundation
+
+/// What the session is doing, as the bar shows it at its trailing end.
+///
+/// Here, with Foundation only, so the unit tests can replay a sequence of states through
+/// {@link ActivityRule}. {@link HUD.currentActivity} works it out on every refresh tick.
+enum Activity: String {
+    /// The walkthrough itself is acting (narrating, clicking, typing, selecting): the stop button shows.
+    case performing
+    /// The user pressed stop.
+    case stopped
+    /// The turn has ended, or the agent waits for the user or for something it started.
+    case waiting
+    /// The agent is changing this skill (the HUD, `dw`, the hooks, the documents).
+    case skill
+    /// The agent is working on something else (reading, checking).
+    case other
+    /// The agent prepares the next stretch of a walkthrough: other work after a dw action, once the
+    /// hold of {@link ActivityRule.holdSeconds} has ended. The Mac is the user's: no border, no stop button.
+    case preparing
+}
+
+/// Which state the bar shows, from the state the files say and when the walkthrough last acted.
+///
+/// Why it exists: the hold after a dw action and the preparing state depend on what came before,
+/// and a check must be able to replay a sequence without a HUD or a clock. Called by
+/// {@link HUD.currentActivity} on every refresh tick; U71 to U76 hold each rule.
+enum ActivityRule {
+    /// Seconds the acting state holds past the last dw action or narration. Between two performed
+    /// steps the agent often reads or checks something for a second or two, and a stop button and a
+    /// border that blink off and on would say "you may use the Mac" when the next key press is a
+    /// moment away.
+    static let holdSeconds = 6.0
+
+    /// One refresh: the state to show, and when the walkthrough last acted.
+    ///
+    /// @param raw - The state the files say this instant ({@link HUD.rawActivity}). It is never
+    ///   `.preparing`; if it were, it would be read as `.other`.
+    /// @param lastPerformingAt - When raw was last `.performing` since the last wait or stop; nil if never.
+    /// @param now - This refresh's time.
+    /// @param bridge - The hud-bridge mod reports turns (its state file has `busy`).
+    /// @returns The state to show, and the `lastPerformingAt` to keep for the next refresh:
+    ///   - `.performing` while dw acts and for the hold after it,
+    ///   - `.preparing` for other work after the hold, with the bridge running,
+    ///   - `raw` otherwise; a wait or a stop forgets the last dw action.
+    ///
+    /// @example
+    /// ```swift
+    /// let start = Date(timeIntervalSinceReferenceDate: 0)
+    /// ActivityRule.step(raw: .other, lastPerformingAt: start, now: start + 5.9, bridge: true).shown // .performing
+    /// ActivityRule.step(raw: .other, lastPerformingAt: start, now: start + 6, bridge: true).shown   // .preparing
+    /// ActivityRule.step(raw: .other, lastPerformingAt: nil, now: start + 6, bridge: true).shown     // .other
+    /// ```
+    static func step(raw: Activity, lastPerformingAt: Date?, now: Date, bridge: Bool)
+        -> (shown: Activity, lastPerformingAt: Date?) {
+        switch raw {
+        case .performing:
+            return (.performing, now)
+        // Waiting and stopped mean it: the agent will not touch the screen until the user acts. They
+        // end the stretch too: other work after them is no pause between two performed steps, and
+        // showing it as acting would say (and tell VoiceOver) that the agent took the Mac
+        case .waiting, .stopped:
+            return (raw, nil)
+        case .skill, .other, .preparing:
+            let plain: Activity = raw == .skill ? .skill : .other
+            guard let last = lastPerformingAt else { return (plain, nil) }
+            // Within the hold the walkthrough still acts
+            if now.timeIntervalSince(last) < holdSeconds { return (.performing, last) }
+            // Past it, other work is the agent preparing the next stretch. Without the bridge there
+            // is no turn, so nothing would ever end the stretch: the plain state stays
+            return (plain == .other && bridge ? .preparing : plain, last)
+        }
+    }
+}
 
 /// Timing and colours of the acting label ("Claude using Mac" with dots and a band of light).
 ///
@@ -11,6 +85,8 @@ import Foundation
 enum ActingTiming {
     /// The label's words; the dots follow them without a space.
     static let words = "Claude using Mac"
+    /// The words of the preparing label, which runs the same way between two stretches of a walkthrough.
+    static let preparingWords = "Claude preparing"
     /// Seconds from the start of one pass of the band to the start of the next.
     static let period = 2.2
     /// Seconds the band takes to cross the label; nothing is lit for the rest of the period.
@@ -143,6 +219,26 @@ enum ActingRule {
     /// @returns True while the agent has the Mac and the plate has room in a place that can be read.
     static func showsLabel(performing: Bool, typing: Bool, fits: Bool, underNotch: Bool) -> Bool {
         handoff(performing: performing, typing: typing) && fits && !underNotch
+    }
+
+    /// True when the preparing plate shows on the bar.
+    ///
+    /// The plate does not say that the agent has the Mac, so typing in the Mirror does not hide it.
+    ///
+    /// @param preparing - The session state is `.preparing`.
+    /// @param fits - The bar is wide enough for the acting label ({@link TrailingSlot.labelFits}); the
+    ///   slot is then 241 points wide, and the 142-point preparing plate fits in it (V10).
+    /// @param underNotch - The preparing plate lies under the display notch ({@link ActingRule.underNotch}).
+    /// @returns True while preparing, with room, away from the notch. While preparing without it, the
+    ///   state badge shows その他作業中 in the plate's place.
+    ///
+    /// @example
+    /// ```swift
+    /// ActingRule.showsPreparingLabel(preparing: true, fits: true, underNotch: false)  // true
+    /// ActingRule.showsPreparingLabel(preparing: true, fits: false, underNotch: false) // false: the badge shows
+    /// ```
+    static func showsPreparingLabel(preparing: Bool, fits: Bool, underNotch: Bool) -> Bool {
+        preparing && fits && !underNotch
     }
 
     /// True when the plate lies under the display notch widened by `margin` on its left and its right.
