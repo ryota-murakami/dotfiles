@@ -1,0 +1,4 @@
+# Downloaded on demand by check.sh (pinned, sha256 checked), and TLC output
+.tools/
+out/
+states/
