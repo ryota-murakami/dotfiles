@@ -1,6 +1,7 @@
 // Unit tests of hud/CodePreviewRules.swift: which link is a code link and what it opens (U26 to U29),
 // what dw kept for it (U30 to U33), when a preview shows and goes (U34 to U45), which rows it opens on
-// (U46 to U49), its size (U50 to U54) and its place beside the explainer (U55 to U63).
+// (U46 to U49), its size (U50 to U54), its place beside the explainer (U55 to U64), the rarer cases of a
+// pointer at rest (U65 to U68) and which box of a link is taken from a page's message (U69 and U70).
 // Each test is named by what the reader sees and compares with hard-coded values.
 import Foundation
 
@@ -893,5 +894,52 @@ func codePreviewRestTests(_ report: TestReport) {
         ]
         // Assert
         expect.equal(steps, [.none, .none, .none, .none, .none, .closeUnpinned], "what each tick asked for")
+    }
+}
+
+/// U69 and U70: which box of a link the HUD takes from a page's message.
+func codeLinkBoxTests(_ report: TestReport) {
+    // Value: protects=a real link's box reaches the rules as the page sent it: four numbers in CSS pixels of the
+    //   page's view, an edge above or left of the view (a link partly scrolled out) included;
+    //   fails_when=the check refuses a negative edge, or changes a number on the way;
+    //   no_claim=how the box becomes screen points (Explainer.screenRect, read against the page's own answer by
+    //   hud-preview-check W1)
+    report.test("U69", "the box of a link in view, or partly scrolled out of it, is taken as the page sent it") { expect in
+        // Arrange
+        let inView: [NSNumber] = [318.5, 412, 164.25, 18]
+        let partlyAboveTheView: [NSNumber] = [24, -7.5, 96, 18]
+        // Act
+        let taken = [codeLinkPageBox(inView), codeLinkPageBox(partlyAboveTheView)]
+        // Assert
+        expect.equal(taken, [[318.5, 412, 164.25, 18], [24, -7.5, 96, 18]], "the boxes taken")
+    }
+
+    // Value: protects=the HUD while a page's script posts a box of its own making: numbers that no page can hold
+    //   are no box, so no preview is placed by them;
+    //   fails_when=four finite numbers are a box again ([0, 9e307, 0, 9e307] is taken: its top and its height add
+    //   up to more than a CGFloat holds once the web view's box is laid on the screen, and the place worked out
+    //   for the preview is not a number), or the limit of a million CSS pixels is dropped;
+    //   no_claim=that Explainer.screenRect asks this function before its arithmetic (hud-preview-check W22); what
+    //   AppKit does with a window frame that is not a number (an exception, seen by the review in a process of its own)
+    report.test("U70", "numbers that no page can hold are no box of a link: beyond a million pixels, infinite, not a number, a negative size, three numbers or text") { expect in
+        // Arrange
+        let values: [(String, Any?)] = [
+            ("a top and a height at the end of the number range", [0, 9e307, 0, 9e307] as [NSNumber]),
+            ("a left edge one pixel beyond the limit", [1_000_001, 0, 10, 10] as [NSNumber]),
+            ("a top edge one pixel beyond the limit, above the view", [0, -1_000_001, 10, 10] as [NSNumber]),
+            ("an infinite width", [0, 0, NSNumber(value: Double.infinity), 10]),
+            ("a height that is not a number", [0, 0, 10, NSNumber(value: Double.nan)]),
+            ("a negative width", [0, 0, -1, 10] as [NSNumber]),
+            ("a negative height", [0, 0, 10, -1] as [NSNumber]),
+            ("three numbers", [0, 0, 10] as [NSNumber]),
+            ("text", "0,0,10,10"),
+            ("nothing", nil),
+        ]
+        // Act
+        let taken = values.filter { codeLinkPageBox($0.1) != nil }.map { $0.0 }
+        let atTheLimit = codeLinkPageBox([1_000_000, -1_000_000, 1_000_000, 0] as [NSNumber])
+        // Assert
+        expect.equal(taken, [], "values taken as a box")
+        expect.equal(atTheLimit, [1_000_000, -1_000_000, 1_000_000, 0], "a box exactly at the limit")
     }
 }

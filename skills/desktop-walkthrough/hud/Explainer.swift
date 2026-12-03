@@ -778,12 +778,10 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// A rectangle of the page on screen.
     ///
     /// @param value - `[left, top, width, height]` in CSS pixels of the page's viewport, as a message of the page holds it.
-    /// @returns The rectangle in screen points (bottom-left origin); nil when the value is no such
-    ///   list of finite numbers, or the panel is in no window.
+    /// @returns The rectangle in screen points (bottom-left origin); nil when the value is no box a
+    ///   page can hold ({@link codeLinkPageBox}), or the panel is in no window.
     private func screenRect(pageRect value: Any?) -> NSRect? {
-        guard let numbers = value as? [NSNumber], numbers.count == 4, let window = webView.window else { return nil }
-        let v = numbers.map { CGFloat($0.doubleValue) }
-        guard v.allSatisfy({ $0.isFinite }), v[2] >= 0, v[3] >= 0 else { return nil }
+        guard let v = codeLinkPageBox(value), let window = webView.window else { return nil }
         // CSS pixels times the zoom are the web view's points, counted from its top-left corner
         let zoom = webView.pageZoom
         let inView = NSRect(x: v[0] * zoom, y: v[1] * zoom, width: v[2] * zoom, height: v[3] * zoom)

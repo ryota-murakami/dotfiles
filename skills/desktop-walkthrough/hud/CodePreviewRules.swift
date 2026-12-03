@@ -182,6 +182,33 @@ func codeLinesLabel(_ lines: ClosedRange<Int>?) -> String {
     return lines.lowerBound == lines.upperBound ? "L\(lines.lowerBound)" : "L\(lines.lowerBound)–\(lines.upperBound)"
 }
 
+/// The furthest a number of a link's box may be from zero, in CSS pixels of the page's view.
+///
+/// A link's box is where the page draws the link in its view, so its numbers are a few thousand at
+/// most. A million is far beyond any page, and far inside what is still a number once the zoom and
+/// the web view's place on screen are worked in.
+let codeLinkBoxLimit: CGFloat = 1_000_000
+
+/// The box of a link as a page's message gives it, when a page can hold such a box.
+///
+/// Why it exists: a page of the explainer holds what its author wrote, scripts included, so what a
+/// message says about a link is data. Four finite numbers are not yet a box: near the end of
+/// CGFloat's range they become infinite once the zoom and the web view's place on screen are
+/// worked in, the place computed for the preview is then not a number, and AppKit raises an
+/// exception on a window frame that is none. Called by Explainer.screenRect before any arithmetic
+/// on the numbers.
+///
+/// @param value - What the message holds under `rect`: `[left, top, width, height]` in CSS pixels of the page's view.
+/// @returns The four numbers; nil unless the value is four numbers no further from zero than
+///   {@link codeLinkBoxLimit}, with a width and a height that are not negative.
+func codeLinkPageBox(_ value: Any?) -> [CGFloat]? {
+    guard let numbers = value as? [NSNumber], numbers.count == 4 else { return nil }
+    let box = numbers.map { CGFloat($0.doubleValue) }
+    // A value that is not a number fails the comparison too
+    guard box.allSatisfy({ abs($0) <= codeLinkBoxLimit }), box[2] >= 0, box[3] >= 0 else { return nil }
+    return box
+}
+
 // MARK: what dw kept
 
 /// What `explain/code/index.json` holds for a file.

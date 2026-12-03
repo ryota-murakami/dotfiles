@@ -87,6 +87,7 @@ final class PreviewCheck {
         hasEvenHeaderButtons()
         opensOnTheEdgesOfAFile()
         resizesWithTheTextSize()
+        refusesABoxNoPageCanHold()
         // Last: it clears the explainer's pages and writes them back
         closesWithTheClearedPages()
         return nil
@@ -1143,6 +1144,53 @@ final class PreviewCheck {
                           expected: "\(atFirst.minX), \(atFirst.maxY) and \(atFirst.width) as at first, within 1 pt")
             expect.equal(pageRestored, "152", "height of the preview's page in CSS px back at 100 %")
             expect.equal(rowsRestored, "9-15", "rows in view back at 100 %")
+        }
+    }
+
+    private func refusesABoxNoPageCanHold() {
+        // Written for a finding of the review of /gstack-ship.
+        // Value: protects=the HUD while a page's script posts a link of its own making: a link reaches the previews
+        //   only with a box a page can hold, so no preview is placed by numbers that stop being numbers on their
+        //   way to the screen, and the next rest on a real link shows its preview as before;
+        //   fails_when=Explainer.screenRect takes four finite numbers as a box again: the previews hold the link,
+        //   and 0.3 s later the place worked out for its preview is not a number, a window frame on which AppKit
+        //   raises an exception;
+        //   why_new=every other case tells the page where the pointer is and lets the page's own script answer;
+        //   none sends the HUD a message of its own;
+        //   seam=Explainer.onCodeLink, wrapped for this case to hear what the explainer hands the previews;
+        //   no_claim=the rule itself (hud-unit U69 and U70); a script that posts a believable box for a link the
+        //   pointer is not on (the preview of that link then shows beside the explainer, as for a rest on it)
+        report.test("W22", "a link posted with a box that no page can hold reaches no preview, and the next rest on a link shows its preview as before") { expect in
+            // Arrange: no preview; what the explainer hands the previews is heard on the way
+            startOver()
+            let wired = explainer.onCodeLink
+            var handed: [String] = []
+            explainer.onCodeLink = { href, box in
+                handed.append("\(href ?? "no link") \(box)")
+                wired?(href, box)
+            }
+            // Act: the page posts Board.tsx#L289-L307 with a top and a height at the end of the number range
+            explainer.evaluate("""
+            (() => {
+              const link = [...document.querySelectorAll('a[href]')].find(a => a.getAttribute('href').endsWith('\(Fixture.board.href)'));
+              window.webkit.messageHandlers.dw.postMessage({ type: 'codeLink', href: link.href, rect: [0, 9e307, 0, 9e307] });
+            })()
+            """)
+            let arrived = reach(within: 5) { !handed.isEmpty }
+            explainer.onCodeLink = wired
+            let held = previews.link != nil
+            // A link that was taken is not waited on, and is taken away again: the place worked out from its box is no window frame
+            if held { previews.linkChanged(href: nil, rect: .zero) } else { advance(0.4) }
+            let shown = onScreen.count
+            // Act: the pointer comes to rest on that link itself
+            let after = held ? nil : hover(Fixture.board)
+            startOver()
+            // Assert
+            expect.equal(arrived, true, "the page's message reached the explainer")
+            expect.equal(handed, ["no link (0.0, 0.0, 0.0, 0.0)"], "what the explainer handed the previews for it")
+            expect.equal(held, false, "the previews hold a link")
+            expect.equal(shown, 0, "previews on screen 0.4 s later")
+            expect.equal(after != nil, true, "a preview shows for a rest on Board.tsx#L289-L307 afterwards")
         }
     }
 
