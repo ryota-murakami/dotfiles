@@ -173,8 +173,8 @@ run "bash 3.2: brace a variable followed by a multibyte character" multibyte_aft
 run "HUD: swiftc -typecheck" swiftc -typecheck hud/*.swift
 run "HUD acting check: swiftc -typecheck" acting_check_types
 run "HUD preview check: swiftc -typecheck" preview_check_types
-# The acting UI's rules and the label's drawing, off screen (the U and V tests)
-run "HUD: unit and render tests of the acting UI" scripts/hud-unit
+# The rules of the acting UI and of the code preview, and the label's drawing, off screen (the U and V tests)
+run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
 run "Handout renderer: swiftc -typecheck" swiftc -typecheck handout/*.swift
 run "Handout: codes, SKILL.md table and marker agree" handout_contract
 if command -v python3 >/dev/null 2>&1; then
