@@ -1,0 +1,9 @@
+# sync	6cec15c4075e
+skills/desktop-walkthrough/scripts/dw	fn:cmd_explain	9121d094faad4777
+skills/desktop-walkthrough/scripts/dw	fn:explain_build	8048af2311b6d87a
+skills/desktop-walkthrough/scripts/dw	fn:record_page	a16c9719e030df7e
+skills/desktop-walkthrough/scripts/dw	fn:record_clear	8ee5e40dae0e43b9
+skills/desktop-walkthrough/scripts/dw	fn:hold_lock	e12c269e76620791
+skills/desktop-walkthrough/scripts/dw	fn:release_lock	d657b30fe222a762
+skills/desktop-walkthrough/explainer/page.html	line:type: 'rendered'	76c7cbb6a5956f58
+skills/desktop-walkthrough/hud/Explainer.swift	case:case "rendered":	282aa928f3dfc22e
