@@ -3470,6 +3470,8 @@ explain_code_cases_failures() {
   done
   # Assert
   result=$(statuses_of "acme/ghost@$lib_commit:" README.md docs/設計.md)$(statuses_of "acme/other@$lib_commit:" README.md)
+  # gstack-timing-ok: the bounds are the contract, with room for a loaded machine: dw gives gh 1 s, so less means no
+  #   wait, and the stand-in hangs for 60 s, so 30 or more means dw waited for it
   if [ "$code" = 3 ] && [ "$elapsed" -ge 1 ] && [ "$elapsed" -lt 30 ] && [ "$(lines_of "$cw/gh-calls")" = 1 ] && [ "$(cut -f2 "$cw/gh-calls")" = free ] \
     && [ "$(jq -r '[.pages[].n] | join(",")' "$cw/gh-index" 2>/dev/null)" = 1 ] && [ ! -e "$cw/gh-done" ] && [ "$pid_alive" = 0 ] \
     && [ "$(wc -l < "$cw/gh-pids" | tr -d ' ')" = 2 ] \
