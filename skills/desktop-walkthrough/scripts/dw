@@ -1414,9 +1414,11 @@ reading_brief() {
 }
 
 # Build every page again from the Markdown kept beside it, so that pages already shown take up a
-# change of the page template. The HUD loads the page on screen again
+# change of the page template. The HUD loads the page on screen again. The code the links of each page
+# built point at is read afterwards (explain_code), so that a rebuild also fills the code cache of a
+# walkthrough made before it existed
 explain_rebuild() {
-  local md n title step current count=0 kept=0 failed=0 problems built
+  local md n title step current count=0 kept=0 failed=0 problems built rebuilt=""
   [ -f "$EXPLAIN/index.json" ] || { echo "explainer: no pages to rebuild"; return 0; }
   # Under the explainer's lock, from reading the index to its last update: a page added meanwhile
   # would be dropped from the panel by an index this rebuild read before it
@@ -1433,7 +1435,7 @@ explain_rebuild() {
     explain_build "$n" "$title" "$step" "$md" "$current" hud "$problems"
     built=$?
     case "$built" in
-      0) count=$((count + 1)) ;;
+      0) count=$((count + 1)); rebuilt="$rebuilt $n" ;;
       # A page whose markers do not pair keeps its previous build
       1) explain_problems "page $n" "$problems" >&2; kept=$((kept + 1)) ;;
       *) echo "explainer: page $n could not be rebuilt (its HTML or the index could not be written): it keeps its previous build" >&2; failed=$((failed + 1)) ;;
@@ -1443,7 +1445,11 @@ explain_rebuild() {
   release_lock 7
   echo "explainer: $count page(s) rebuilt with the current template; the page on screen is loaded again"
   [ "$kept" = 0 ] || echo "explainer: $kept page(s) kept their previous build: fix their markers (dw explain <file> --page N)"
-  [ "$failed" = 0 ] || { echo "explainer: $failed page(s) could not be rebuilt: run dw explain --rebuild again" >&2; return 1; }
+  [ "$failed" = 0 ] || echo "explainer: $failed page(s) could not be rebuilt: run dw explain --rebuild again" >&2
+  # The code of the links of each page built, in page order: its report follows the lines above
+  # shellcheck disable=SC2086
+  for n in $rebuilt; do explain_code "$n" "$EXPLAIN/$(printf 'pages/%03d.md' "$n")"; done
+  [ "$failed" = 0 ] || return 1
 }
 
 # Audience markers. A page can hold text for one audience only, between two lines that hold nothing
@@ -1620,6 +1626,578 @@ explain_build() {
   fi
 }
 
+# ---- explain_code: the code the links of an explainer page point at ----------------------------------
+#
+# Why it exists: a link on an explainer page that names lines of a file at a commit (a GitHub
+# permalink: SKILL.md, "Tie every diagram to the real thing") shows nothing until the reader clicks it
+# and the browser comes forward over the app. The HUD shows those lines beside the Explainer (the Code
+# preview), but a page can fetch nothing (its policy allows no network), so dw reads the files when it
+# builds a page, from a local clone first and from gh second, and keeps them under <state>/explain/code/:
+#   index.json       "<owner>/<repo>@<ref>:<path>" -> its status (ok, missing, not-a-file, too-large,
+#                    empty, binary, not-utf8, unread); an ok entry also names its file, lines, bytes, source
+#   files/NNNN.txt   what was read, byte for byte
+#   clones.tsv       the folder each <owner>/<repo> was found in, tried first the next time
+# explain_build reads nothing itself: the HUD golden and the Handout build stay off the network.
+# Called by cmd_explain, explain_rebuild and explain_restore once their page is built. Nothing here may
+# stop the command it runs for: a link whose code cannot be read is a line in the report, never an error.
+
+# The bytes one file may have: past it the file is not read (GitHub sends no content for it either)
+CODE_LIMIT=1048576
+
+# The code links of the Markdown on standard input, one line per link and each once, in the order the
+# page has them: "<owner>/<repo>@<ref>:<path>", owner, repo (lower case), ref, path (percent-decoded),
+# first line, last line (- when the link names none), separated by tabs. A link is a text from
+# https://github.com/ up to the first whitespace, <, >, " or backtick, or the first ) or ] that closes no
+# ( or [ of the link itself (so a link that is its own text, [url](url), and one alone in [ ] keep their
+# lines); the . , ; : ! ? ' and * at its end are not part of it (a link ends a sentence). It is a
+# code link when it reads https://github.com/<owner>/<repo>/blob/<ref>/<path>[?<query>][#L<a>[C<n>][-L<b>[C<n>]]]
+# with a ref of one path segment. The path is decoded as UTF-8 first and its segments are looked at
+# after that (%2E%2E is ..); a path that does not decode, holds a control character or has an empty,
+# . or .. segment is no code link. A line number of more than 9 digits or 0 names no line. The scan
+# reads text, never Markdown (a link written inside code is taken too), and never parses a URL: one
+# would resolve .. or refuse [. The HUD (Swift) and the page (JavaScript) read the same form, and
+# fixtures/code-links/links.tsv holds it for the three. Called by explain_code and by scripts/dw-check
+code_links() {
+  perl -e '
+    use strict; use warnings;
+    sub utf8_ok {
+      my ($bytes) = @_;
+      my $copy = $bytes;
+      return utf8::decode($copy) && $bytes !~ /\xED[\xA0-\xBF]|\xF4[\x90-\xBF]|[\xF5-\xFF]/;
+    }
+    sub path_of {
+      my ($raw) = @_;
+      return undef if $raw =~ /%(?![0-9A-Fa-f]{2})/;
+      (my $path = $raw) =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
+      return undef if $path =~ /[\x00-\x1F\x7F]/;
+      return undef unless utf8_ok($path);
+      for my $segment (split m{/}, $path, -1) { return undef if $segment eq "" || $segment eq "." || $segment eq ".." }
+      return $path;
+    }
+    local $/;
+    binmode STDIN;
+    my $text = <STDIN>;
+    $text = "" unless defined $text;
+    my $prefix = "https://github.com/";
+    my ($at, %seen) = (0);
+    while ((my $start = index($text, $prefix, $at)) >= 0) {
+      pos($text) = $start + length($prefix);
+      my ($depth, $square) = (0, 0);
+      while (1) {
+        $text =~ /\G[^\s<>"`()\[\]]*/gc;
+        if ($text =~ /\G\(/gc) { $depth++; next }
+        if ($text =~ /\G\)/gc) {
+          if ($depth == 0) { pos($text) = pos($text) - 1; last }
+          $depth--; next;
+        }
+        if ($text =~ /\G\[/gc) { $square++; next }
+        if ($text =~ /\G\]/gc) {
+          if ($square == 0) { pos($text) = pos($text) - 1; last }
+          $square--; next;
+        }
+        last;
+      }
+      my $end = pos($text);
+      $at = $end;
+      my $link = substr($text, $start, $end - $start);
+      $link =~ s/[.,;:!?\x27*]+\z//;
+      $link =~ m{\Ahttps://github\.com/([^/?#]+)/([^/?#]+)/blob/([^/?#]+)/([^?#]+)(?:\?([^#]*))?(?:#(.*))?\z}s or next;
+      my ($owner, $repo, $ref, $raw, $fragment) = ($1, $2, $3, $4, $6);
+      $owner =~ /\A[A-Za-z0-9][A-Za-z0-9-]*\z/ or next;
+      $repo =~ /\A[A-Za-z0-9_.-]+\z/ && $repo ne "." && $repo ne ".." or next;
+      $ref =~ /\A[A-Za-z0-9][A-Za-z0-9._-]*\z/ or next;
+      my $path = path_of($raw);
+      defined $path or next;
+      my ($first, $last) = ("-", "-");
+      if (defined $fragment && $fragment =~ /\AL([0-9]{1,9})(?:C[0-9]+)?(?:-L([0-9]{1,9})(?:C[0-9]+)?)?\z/) {
+        my ($from, $to) = ($1 + 0, defined $2 ? $2 + 0 : $1 + 0);
+        ($from, $to) = ($to, $from) if $to < $from;
+        ($first, $last) = ($from, $to) if $from >= 1;
+      }
+      ($owner, $repo) = (lc $owner, lc $repo);
+      my $key = "$owner/$repo\@$ref:$path";
+      next if $seen{"$key\t$first\t$last"}++;
+      print join("\t", $key, $owner, $repo, $ref, $path, $first, $last), "\n";
+    }'
+}
+
+# STDIN with every byte but the letters, digits and - . _ ~ and the / between segments written as %XX:
+# a path segment or a ref in the endpoint gh is asked for. Called by code_read_gh
+code_encode() {
+  perl -e 'binmode STDIN; local $/; my $text = <STDIN>; $text = "" unless defined $text; $text =~ s/([^A-Za-z0-9._~\/-])/sprintf("%%%02X", ord($1))/ge; print $text'
+}
+
+# Whether REF is a commit: 40 hex digits (a tag or a branch can move, so what was read for one is read again)
+code_is_commit() {
+  case "$1" in *[!0-9A-Fa-f]*) return 1 ;; esac
+  [ "${#1}" = 40 ]
+}
+
+# The seconds one gh call may take: DW_CODE_WAIT, 10 when that is no number above 0 (digits, then
+# digits after a point: 3, 0.5; a time of 0 would end every call before it began). Called by code_read_gh
+code_wait() {
+  local wait="${DW_CODE_WAIT:-10}"
+  if ! printf '%s' "$wait" | grep -Eq '^([0-9]{1,6}|[0-9]{1,6}\.[0-9]{1,6})$' || printf '%s' "$wait" | grep -Eq '^0*(\.0*)?$'; then
+    wait=10
+  fi
+  printf '%s' "$wait"
+}
+
+# Run the command (the arguments after SECONDS) for at most SECONDS seconds: past that it is ended
+# with TERM, and with KILL two seconds later, together with what it started. Exit 124 when it was
+# ended so, else the command's own status. perl's alarm followed by exec ends only a program that
+# keeps the default action of SIGALRM, and gh (a Go program) does not: it ignores the signal and went
+# on for ten seconds past a limit of two (checked against a server that never answers), so this waits
+# for the command as its parent and ends it itself. Called by code_read_gh
+code_limited() {
+  perl -e '
+    use strict; use warnings; use Time::HiRes ();
+    my ($limit, @command) = @ARGV;
+    my $pid = fork();
+    defined $pid or exit 125;
+    if (!$pid) { setpgrp(0, 0); exec { $command[0] } @command; exit 127 }
+    my $timed_out = 0;
+    $SIG{INT} = $SIG{TERM} = $SIG{HUP} = sub { kill "TERM", -$pid; kill "TERM", $pid; exit 130 };
+    $SIG{ALRM} = sub {
+      if (!$timed_out) { $timed_out = 1; kill "TERM", -$pid; kill "TERM", $pid; Time::HiRes::alarm(2) }
+      else { kill "KILL", -$pid; kill "KILL", $pid }
+    };
+    Time::HiRes::alarm($limit);
+    my $status;
+    while (1) {
+      my $done = waitpid($pid, 0);
+      if ($done == $pid) { $status = $?; last }
+      next if $done == -1 && $!{EINTR};
+      last;
+    }
+    Time::HiRes::alarm(0);
+    exit 124 if $timed_out;
+    defined $status or exit 125;
+    exit($status & 127 ? 128 + ($status & 127) : $status >> 8);' "$@"
+}
+
+# git in the folder DIR (the clone, or the current folder), its errors dropped and its standard input empty.
+# It reads what the folder holds and fetches nothing: a clone made with a filter (git clone --filter=blob:none)
+# holds commits without all their files, and git would bring a file it is asked about from the clone's remote,
+# with no time limit and maybe a question on the terminal. GIT_NO_LAZY_FETCH stops that (git 2.44 and later);
+# GIT_ALLOW_PROTOCOL=none names no transport git may use, which stops a git that does not know the first
+code_git() {
+  local dir="$1"
+  shift
+  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none git -C "$dir" "$@" 2>/dev/null </dev/null
+}
+
+# Whether the clone in FOLDER was made with a filter: git records the remote that holds the rest as
+# remote.<name>.promisor (extensions.partialclone is the older way to record it). Called by code_read
+code_filtered() {
+  [ -n "$(code_git "$1" config --get-regexp '^(extensions\.partialclone|remote\..*\.promisor)$')" ]
+}
+
+# Whether the remote URL of a clone (an origin as git@work:acme/shop.git, https://github.com/Acme/Shop.git
+# or ssh://git@github.com/acme/shop) names OWNER/REPO: without its trailing / and .git, it ends with
+# /OWNER/REPO or :OWNER/REPO, compared without case. The host is not compared, so a host alias matches
+code_remote_matches() {
+  local url
+  url=$(printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z')
+  while :; do case "$url" in */) url="${url%/}" ;; *) break ;; esac; done
+  url="${url%.git}"
+  while :; do case "$url" in */) url="${url%/}" ;; *) break ;; esac; done
+  case "$url" in */"$2/$3"|*:"$2/$3") return 0 ;; esac
+  return 1
+}
+
+# The folders a clone may be in besides the one remembered, one per line: the main working tree of the
+# repository the current folder is in (the parent of its common git folder, so a linked worktree leads
+# to the main one), then each folder beside it that holds a .git entry, in name order. Called by
+# code_find_clone, once for a run
+code_candidates() {
+  local common main beside entry
+  common=$(code_git . rev-parse --path-format=absolute --git-common-dir | tail -n 1)
+  [ -n "$common" ] || return 0
+  # A git that does not know --path-format answers with the option and a relative folder
+  case "$common" in /*) ;; *) common=$(cd "$common" 2>/dev/null && pwd -P) || return 0 ;; esac
+  main="${common%/*}"
+  [ -n "$main" ] || return 0
+  printf '%s\n' "$main"
+  beside="${main%/*}"
+  [ -n "$beside" ] || return 0
+  for entry in "$beside"/*/; do
+    entry="${entry%/}"
+    [ "$entry" = "$main" ] && continue
+    # One folder per line: a line break in a name would split it
+    case "$entry" in *$'\n'*) continue ;; esac
+    [ -e "$entry/.git" ] && printf '%s\n' "$entry"
+  done | LC_ALL=C sort
+}
+
+# Remember in clones.tsv that OWNER/REPO (KEY) was found in FOLDER, so that the next read tries it
+# first. Under the code lock, as everything written in explain/code/ is. A folder with a tab or line
+# break in its name is not remembered (one row per line). Called by code_find_clone
+code_remember() {
+  local key="$1" folder="$2" file="$EXPLAIN/code/clones.tsv"
+  case "$folder" in *[[:cntrl:]]*) return 0 ;; esac
+  hold_lock "$EXPLAIN/.dw-code-lock" 9 2>/dev/null || return 0
+  if [ ! -L "$EXPLAIN/code" ] && mkdir -p "$EXPLAIN/code" 2>/dev/null && plain_or_absent "$file" && private_file "$file.part.$$"; then
+    { awk -F '\t' -v key="$key" '$1 != key' "$file" 2>/dev/null; printf '%s\t%s\n' "$key" "$folder"; } > "$file.part.$$" \
+      && mv -f "$file.part.$$" "$file" 2>/dev/null
+  fi
+  rm -f "$file.part.$$"
+  release_lock 9
+  return 0
+}
+
+# The folder of the clone of OWNER/REPO, or nothing: the remembered one, then the others (code_candidates)
+# in turn, the first whose origin names OWNER/REPO. The one found is remembered. Called by code_clone_of
+code_find_clone() {
+  local owner="$1" repo="$2" remembered candidate url
+  remembered=$(awk -F '\t' -v key="$owner/$repo" '$1 == key { print $2; exit }' "$EXPLAIN/code/clones.tsv" 2>/dev/null)
+  [ -e "$CODE_WORK/candidates.txt" ] || code_candidates > "$CODE_WORK/candidates.txt"
+  { [ -z "$remembered" ] || printf '%s\n' "$remembered"; cat "$CODE_WORK/candidates.txt"; } > "$CODE_WORK/try.txt"
+  while IFS= read -r -u 4 candidate; do
+    url=$(code_git "$candidate" config --get remote.origin.url) || continue
+    code_remote_matches "$url" "$owner" "$repo" || continue
+    [ "$candidate" = "$remembered" ] || code_remember "$owner/$repo" "$candidate"
+    printf '%s' "$candidate"
+    return 0
+  done 4< "$CODE_WORK/try.txt"
+  return 0
+}
+
+# The clone of OWNER/REPO, asked for once per run: what code_find_clone found, or nothing, is kept
+# in the run's own list. Called by code_read
+code_clone_of() {
+  local key="$1/$2" folder
+  folder=$(awk -F '\t' -v key="$key" '$1 == key { print $2; exit }' "$CODE_WORK/clones-run.tsv" 2>/dev/null)
+  if [ -z "$folder" ]; then
+    folder=$(code_find_clone "$1" "$2")
+    printf '%s\t%s\n' "$key" "${folder:--}" >> "$CODE_WORK/clones-run.tsv"
+  fi
+  [ "$folder" = - ] || printf '%s' "$folder"
+}
+
+# What the bytes in the file FILE are: sets CODE_STATUS to empty (no byte at all), binary (a NUL byte
+# among the first 8,000), not-utf8 (not valid UTF-8) or ok, CODE_BYTES and CODE_LINES (a last line without
+# a line break counts), and CODE_REASON for all but ok. Called by code_read and code_read_gh
+code_judge() {
+  local verdict
+  verdict=$(perl -e '
+    use strict; use warnings;
+    open(my $file, "<:raw", $ARGV[0]) or exit 1;
+    local $/;
+    my $data = <$file>;
+    $data = "" unless defined $data;
+    my $size = length $data;
+    if ($size == 0) { print "empty\t0\t0\n"; exit 0 }
+    if (substr($data, 0, 8000) =~ /\0/) { print "binary\t$size\t0\n"; exit 0 }
+    my $copy = $data;
+    unless (utf8::decode($copy) && $data !~ /\xED[\xA0-\xBF]|\xF4[\x90-\xBF]|[\xF5-\xFF]/) { print "not-utf8\t$size\t0\n"; exit 0 }
+    my $lines = ($data =~ tr/\n//) + (substr($data, -1) eq "\n" ? 0 : 1);
+    print "ok\t$size\t$lines\n";' "$1") || verdict=""
+  IFS=$'\t' read -r CODE_STATUS CODE_BYTES CODE_LINES <<< "$verdict"
+  case "$CODE_STATUS" in
+    ok) CODE_REASON="" ;;
+    empty) CODE_REASON="the file is empty" ;;
+    binary) CODE_REASON="the file is binary (a NUL byte in its first 8,000 bytes)" ;;
+    not-utf8) CODE_REASON="the file is not valid UTF-8 text" ;;
+    *) CODE_STATUS=unread; CODE_REASON="could not be saved"; CODE_BYTES=0; CODE_LINES=0 ;;
+  esac
+}
+
+# Read the file KEY names from GitHub with gh (OWNER REPO REF PATH). gh runs for at most DW_CODE_WAIT
+# seconds, its answer in a file and its errors in another that is searched for "HTTP 404" and never
+# shown (it can hold a token); GH_PROMPT_DISABLED stops it from asking anything. After one call hit
+# the limit this run makes no further gh call (CODE_GH_STOPPED). Sets what code_read sets
+code_read_gh() {
+  local owner="$1" repo="$2" ref="$3" path="$4" out="$CODE_WORK/gh.json" err="$CODE_WORK/gh.err" endpoint kind size
+  if [ -n "${CODE_GH_STOPPED:-}" ]; then
+    CODE_STATUS=unread; CODE_REASON="GitHub did not answer"; return 0
+  fi
+  if ! command -v gh >/dev/null 2>&1; then
+    CODE_STATUS=unread; CODE_REASON="no local clone, and gh is not installed"; return 0
+  fi
+  # Every segment of the path and the ref percent-encoded: the endpoint holds nothing but what they name
+  endpoint="repos/$(printf '%s' "$owner" | code_encode)/$(printf '%s' "$repo" | code_encode)/contents/$(printf '%s' "$path" | code_encode)?ref=$(printf '%s' "$ref" | code_encode)"
+  code_limited "$(code_wait)" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_HOST=github.com gh api "$endpoint" > "$out" 2> "$err" < /dev/null
+  case $? in
+    0) ;;
+    124) CODE_GH_STOPPED=1; CODE_STATUS=unread; CODE_REASON="GitHub did not answer"; return 0 ;;
+    *)
+      CODE_STATUS=unread
+      if grep -q 'HTTP 404' "$err" 2>/dev/null; then
+        CODE_REASON="GitHub answered 404: the path or the commit is not there, or the account gh uses cannot read the repository"
+      else
+        CODE_REASON="gh could not read it: check gh auth status and the network"
+      fi
+      return 0 ;;
+  esac
+  # A file is an object of type file; a folder is an array, a link or a submodule another type
+  kind=$(jq -r 'if (type == "object") and (.type == "file") then "file" else "other" end' "$out" 2>/dev/null) || kind=""
+  case "$kind" in
+    other) CODE_STATUS=not-a-file; CODE_REASON="the path is not a file (a folder, a submodule or a link)"; return 0 ;;
+    file) ;;
+    *) CODE_STATUS=unread; CODE_REASON="gh could not read it: check gh auth status and the network"; return 0 ;;
+  esac
+  size=$(jq -r '.size // -1' "$out" 2>/dev/null)
+  case "$size" in ''|*[!0-9-]*) size=-1 ;; esac
+  if [ "$size" -gt "$CODE_LIMIT" ]; then
+    CODE_STATUS=too-large; CODE_REASON="the file is larger than 1 MiB (1,048,576 bytes)"; return 0
+  fi
+  # The bytes are base64 in the answer, and are decoded by perl: jq would turn them into text
+  if jq -e '.content | type == "string"' "$out" >/dev/null 2>&1 \
+    && jq -r '.content' "$out" 2>/dev/null | perl -MMIME::Base64 -e 'binmode STDOUT; local $/; my $text = <STDIN>; print decode_base64(defined $text ? $text : "")' > "$CODE_WORK/bytes"; then
+    CODE_SOURCE=gh
+    code_judge "$CODE_WORK/bytes"
+  else
+    CODE_STATUS=unread; CODE_REASON="gh could not read it: check gh auth status and the network"
+  fi
+  return 0
+}
+
+# Read one file for the link (OWNER REPO REF PATH): a local clone first, gh second. Sets CODE_STATUS
+# (see explain_code), CODE_REASON for all but ok, and for ok CODE_SOURCE (clone or gh), CODE_BYTES and
+# CODE_LINES, the bytes being in "$CODE_WORK/bytes". The clone is asked for the commit (git cat-file -e),
+# then the path (-t: missing when it fails, not-a-file when it is no blob), its size (-s) and the blob;
+# one that lacks the commit, or cannot give the blob, leaves the file to gh. Nothing is fetched (code_git):
+# a clone made with a filter that does not hold the path leaves it to gh too, since git then cannot tell
+# a path that is not in the commit from one whose bytes are not in the clone. Called by explain_code
+code_read() {
+  local owner="$1" repo="$2" ref="$3" path="$4" bytes="$CODE_WORK/bytes" clone type size
+  CODE_STATUS=""; CODE_REASON=""; CODE_SOURCE=""; CODE_BYTES=0; CODE_LINES=0
+  rm -f "$bytes"
+  clone=$(code_clone_of "$owner" "$repo")
+  if [ -n "$clone" ] && code_git "$clone" cat-file -e "${ref}^{commit}"; then
+    if ! type=$(code_git "$clone" cat-file -t "${ref}:${path}"); then
+      if code_filtered "$clone"; then
+        code_read_gh "$owner" "$repo" "$ref" "$path"
+        return 0
+      fi
+      CODE_STATUS=missing; CODE_REASON="the path is not in that commit"; return 0
+    fi
+    if [ "$type" != blob ]; then
+      CODE_STATUS=not-a-file; CODE_REASON="the path is not a file (a folder, a submodule or a link)"; return 0
+    fi
+    size=$(code_git "$clone" cat-file -s "${ref}:${path}")
+    case "$size" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ "$size" -gt "$CODE_LIMIT" ]; then
+          CODE_STATUS=too-large; CODE_REASON="the file is larger than 1 MiB (1,048,576 bytes)"; return 0
+        fi
+        if code_git "$clone" cat-file blob "${ref}:${path}" > "$bytes"; then
+          CODE_SOURCE=clone
+          code_judge "$bytes"
+          return 0
+        fi ;;
+    esac
+    rm -f "$bytes"
+  fi
+  code_read_gh "$owner" "$repo" "$ref" "$path"
+}
+
+# Whether the file NAME an index entry gives is in explain/code/files/ (four digits and .txt: never a path)
+code_file_present() {
+  case "$1" in [0-9][0-9][0-9][0-9].txt) [ -f "$EXPLAIN/code/files/$1" ] ;; *) return 1 ;; esac
+}
+
+# Keep what code_read found for KEY: under the code lock, and only while it is kept (never while git or gh
+# runs), the file is moved to the next number of files/ (one more than the highest NNNN.txt there, 0001
+# first; past 9999 the entry is unread: the cache is full) and the entry is written into index.json,
+# which is rewritten through a temporary file and mv. It is read under the lock, so an entry another dw
+# kept meanwhile stays. Fails (1) when nothing could be kept (the lock, a full disk, a link or a pipe
+# in a name of dw's): the caller reports the file as unread. Called by explain_code
+code_keep() {
+  local key="$1" dir="$EXPLAIN/code" index="$EXPLAIN/code/index.json" from entry number=0 name="" file
+  if [ -n "${CODE_LOCK_FAILED:-}" ] || ! hold_lock "$EXPLAIN/.dw-code-lock" 9 2>/dev/null; then
+    # One run does not wait for a lock it could not take again for every file
+    CODE_LOCK_FAILED=1
+    return 1
+  fi
+  if [ -L "$dir" ] || [ -L "$dir/files" ] || ! mkdir -p "$dir/files" 2>/dev/null || ! plain_or_absent "$index" || ! private_file "$index.part.$$"; then
+    rm -f "$index.part.$$"
+    release_lock 9
+    return 1
+  fi
+  if [ "$CODE_STATUS" = ok ]; then
+    for file in "$dir/files"/[0-9][0-9][0-9][0-9].txt; do
+      [ -f "$file" ] || continue
+      file="${file##*/}"; file="${file%.txt}"
+      [ "$((10#$file))" -le "$number" ] || number=$((10#$file))
+    done
+    number=$((number + 1))
+    if [ "$number" -gt 9999 ]; then
+      CODE_STATUS=unread; CODE_REASON="the cache is full: dw explain --clear empties it"
+    else
+      name=$(printf '%04d.txt' "$number")
+      if ! mv -f "$CODE_WORK/bytes" "$dir/files/$name" 2>/dev/null; then
+        rm -f "$dir/files/$name" "$index.part.$$"
+        release_lock 9
+        return 1
+      fi
+    fi
+  fi
+  # An index that is missing, or is no index, starts again from an empty one: this is only a cache
+  from="$index"
+  jq -e '(.files | type) == "object"' "$index" >/dev/null 2>&1 || from="$CODE_WORK/empty.json"
+  if [ "$CODE_STATUS" = ok ]; then
+    entry=$(jq -nc --arg file "$name" --argjson lines "$CODE_LINES" --argjson bytes "$CODE_BYTES" --arg source "$CODE_SOURCE" \
+      '{status: "ok", file: $file, lines: $lines, bytes: $bytes, source: $source}' 2>/dev/null)
+  else
+    entry=$(jq -nc --arg status "$CODE_STATUS" --arg reason "$CODE_REASON" '{status: $status, reason: $reason}' 2>/dev/null)
+  fi
+  if [ -z "$entry" ] \
+    || ! jq --arg key "$key" --argjson entry "$entry" '.v = 1 | .files[$key] = $entry' "$from" > "$index.part.$$" 2>/dev/null \
+    || ! mv -f "$index.part.$$" "$index" 2>/dev/null; then
+    # Nothing is kept: the file nothing names goes
+    [ -z "$name" ] || rm -f "$dir/files/$name"
+    rm -f "$index.part.$$"
+    release_lock 9
+    return 1
+  fi
+  release_lock 9
+  return 0
+}
+
+# Read the code of the links of page N (its Markdown is MD) and say which links show no preview. The
+# links are those of the text the HUD shows (explain_filter hud: a link only a Handout shows is left out),
+# every occurrence, each file once. A file is read when the index has no entry for it, has an unread
+# one, or names a ref that is no commit (a tag moves); the others keep what they have. The report
+# goes to standard output, only when there is something to say:
+#   explainer: page 12: 2 of 9 code links show no preview
+#     - src/board/Gone.tsx#L10-L20: the path is not in that commit (0123456)
+#   explainer: page 12: 1 code link points past the end of its file
+#     - src/board/Board.tsx#L600-L620: the file has 581 lines
+# The status of an entry is ok, missing (a clone has the commit and not the path), not-a-file, too-large,
+# empty, binary, not-utf8, or unread (nothing could read it: no clone with the commit, no gh or no
+# answer from it, GitHub's 404 or a result that could not be kept). Always returns 0: no file read,
+# no lock missed and no failure of the cache stops the command that calls it; it runs in a subshell, so
+# that nothing that goes wrong in it can end dw either, and says by its exit status (7) that gh did not
+# answer, which the caller remembers for the rest of its run (code_read_gh). Called by cmd_explain
+# (through explain_code_held), explain_rebuild and explain_restore
+explain_code() {
+  local status
+  ( explain_code_run "$@" )
+  status=$?
+  [ "$status" != 7 ] || CODE_GH_STOPPED=1
+  return 0
+}
+
+# What explain_code does, in its subshell (see there): private files (umask 077), a scratch folder
+# that goes however the subshell ends, and the reading itself
+explain_code_run() {
+  local n="$1" md="$2" index="$EXPLAIN/code/index.json" links key owner repo ref path known status file lines reason need
+  umask 077
+  links=$(explain_filter hud "$md" /dev/null 2>/dev/null | code_links)
+  # Most pages have no code link, and read nothing
+  [ -n "$links" ] || return 0
+  if ! CODE_WORK=$(mktemp -d) || [ ! -d "$CODE_WORK" ]; then
+    echo "dw: note: the code of page $n's links was not read (no scratch folder could be made)" >&2
+    return 0
+  fi
+  trap 'rm -rf "$CODE_WORK"' EXIT
+  printf '%s\n' "$links" > "$CODE_WORK/links.tsv"
+  printf '{"v":1,"files":{}}\n' > "$CODE_WORK/empty.json"
+  : > "$CODE_WORK/results.tsv"
+  : > "$CODE_WORK/clones-run.tsv"
+  # Each file once, in the order of its first link
+  awk -F '\t' '!seen[$1]++' "$CODE_WORK/links.tsv" > "$CODE_WORK/files.tsv"
+  while IFS=$'\t' read -r -u 3 key owner repo ref path _ _; do
+    # What the index holds for it: status, file, lines, reason
+    known=$(jq -r --arg key "$key" '.files[$key] | select(. != null) | [.status, (.file // "-"), ((.lines // "-") | tostring), (.reason // "")] | join("\t")' "$index" 2>/dev/null) || known=""
+    IFS=$'\t' read -r status file lines reason <<< "$known"
+    need=1
+    # An answer for a commit does not change, except one that could not be had; an ok file is kept
+    # as long as its file is there
+    if [ -n "$status" ] && [ "$status" != unread ] && code_is_commit "$ref"; then
+      need=0
+      if [ "$status" = ok ] && ! code_file_present "$file"; then need=1; fi
+    fi
+    if [ "$need" = 1 ]; then
+      code_read "$owner" "$repo" "$ref" "$path"
+      if code_keep "$key"; then :; else CODE_STATUS=unread; CODE_REASON="could not be saved"; fi
+      status="$CODE_STATUS"; lines="$CODE_LINES"; reason="$CODE_REASON"
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$key" "$status" "$lines" "$reason" >> "$CODE_WORK/results.tsv"
+  done 3< "$CODE_WORK/files.tsv"
+  explain_code_report "$n"
+  [ -z "${CODE_GH_STOPPED:-}" ] || return 7
+  return 0
+}
+
+# The report of explain_code (see there) from the run's results and links, in the scratch folder CODE_WORK.
+# A link is listed once however often the page has it. The commit of a link that shows no preview follows
+# its reason (7 characters), for the reader to tell which one it was. Called by explain_code_run
+explain_code_report() {
+  awk -F '\t' -v page="$1" '
+    FNR == NR { status[$1] = $2; lines[$1] = $3; reason[$1] = $4; next }
+    {
+      total++
+      label = $5
+      if ($6 != "-") label = label "#L" $6 (($7 != $6) ? "-L" $7 : "")
+      state = ($1 in status) ? status[$1] : "unread"
+      if (state == "ok") {
+        if ($6 != "-" && $7 + 0 > lines[$1] + 0) {
+          past++
+          past_text[past] = label ": the file has " lines[$1] " line" (lines[$1] == 1 ? "" : "s")
+        }
+      } else {
+        bad++
+        why = reason[$1]
+        if (why == "") why = "it was not read"
+        if (length($4) == 40 && $4 ~ /^[0-9A-Fa-f]+$/) why = why " (" substr($4, 1, 7) ")"
+        bad_text[bad] = label ": " why
+      }
+    }
+    END {
+      if (bad > 0) {
+        printf "explainer: page %s: %d of %d code link%s %s no preview\n", page, bad, total, (total == 1 ? "" : "s"), (bad == 1 ? "shows" : "show")
+        for (i = 1; i <= bad; i++) printf "  - %s\n", bad_text[i]
+      }
+      if (past > 0) {
+        printf "explainer: page %s: %d code link%s past the end of %s\n", page, past, (past == 1 ? " points" : "s point"), (past == 1 ? "its file" : "their files")
+        for (i = 1; i <= past; i++) printf "  - %s\n", past_text[i]
+      }
+    }' "$CODE_WORK/results.tsv" "$CODE_WORK/links.tsv"
+}
+
+# explain_code for page N, its report held back in a file (EXPLAIN_CODE_REPORT) until explain_code_print: the
+# command that shows the page reads the code while the page is on screen, and says what it found last,
+# after whatever else it has to say. Called by cmd_explain
+explain_code_held() {
+  if ! EXPLAIN_CODE_REPORT=$(mktemp); then
+    EXPLAIN_CODE_REPORT=""
+    echo "dw: note: the code of page $1's links was not read (no scratch file could be made)" >&2
+    return 0
+  fi
+  explain_code "$@" > "$EXPLAIN_CODE_REPORT"
+  return 0
+}
+
+# Print the report explain_code_held kept, and remove its file. Called by cmd_explain on every way out
+# after explain_code_held
+explain_code_print() {
+  [ -n "${EXPLAIN_CODE_REPORT:-}" ] || return 0
+  cat "$EXPLAIN_CODE_REPORT" 2>/dev/null
+  rm -f "$EXPLAIN_CODE_REPORT"
+  EXPLAIN_CODE_REPORT=""
+  return 0
+}
+
+# Remove explain/code/ (the pages it was read for are gone), under the code lock, so that a read that
+# is keeping a result is not cut in two. The lock file sits beside the folder: removing the folder never
+# removes a lock that is held. A read that ends after the removal puts its entry back, whole: that
+# harms nothing, and the next removal takes it away. Called by cmd_explain --clear and cmd_start
+explain_code_clear() {
+  [ -e "$EXPLAIN/code" ] || [ -L "$EXPLAIN/code" ] || return 0
+  if hold_lock "$EXPLAIN/.dw-code-lock" 9 2>/dev/null; then
+    rm -rf "$EXPLAIN/code" 2>/dev/null
+    release_lock 9
+  fi
+  if [ -e "$EXPLAIN/code" ] || [ -L "$EXPLAIN/code" ]; then
+    echo "dw: note: $EXPLAIN/code (the code read for the pages' links) could not be removed: remove it by hand" >&2
+  fi
+  return 0
+}
+
 # Show a long explanation as a page in the HUD's explainer panel. Pages are numbered and kept, so the
 # user can page back; --replace rewrites the newest page (to fix a diagram) instead of adding one.
 cmd_explain() {
@@ -1685,6 +2263,8 @@ cmd_explain() {
           die "explain --clear: the record was cleared, but the panel's index ($EXPLAIN/index.json) could not be replaced (check its permissions): the panel keeps every page; clear again once it can be replaced"
         fi
         rm -f "$EXPLAIN/rendered.json"
+        # What was read for their links goes with them (a cache, kept nowhere else)
+        explain_code_clear
         release_lock 7
         echo "explainer: every page removed"; return 0 ;;
       --progress) explain_progress; return 0 ;;
@@ -1730,7 +2310,9 @@ cmd_explain() {
   # Removed however dw ends from here (a stop, a lock it cannot take): the files are this call's alone
   # Two names, each quoted: a TMPDIR with a space in it never splits a path into others
   DW_EXPLAIN_STAGED="$staged"; DW_EXPLAIN_PROBLEMS="$problems"
-  trap 'rm -f "$DW_EXPLAIN_STAGED" "$DW_EXPLAIN_PROBLEMS"' EXIT
+  # The report of explain_code_held, a third file of this call's, is removed with them
+  EXPLAIN_CODE_REPORT=""
+  trap 'rm -f "$DW_EXPLAIN_STAGED" "$DW_EXPLAIN_PROBLEMS" "$EXPLAIN_CODE_REPORT"' EXIT
   label="$src"; [ "$src" = /dev/stdin ] && label="(standard input)"
   # A source that cannot be read (its permissions) is no empty page: nothing changes
   if ! cat "$src" > "$staged"; then
@@ -1802,27 +2384,43 @@ cmd_explain() {
     # the page was to go into; one that started only after the lock was taken is read now
     retry="dw explain $(shell_word "$md") --page $n --record $(shell_word "$(basename "${running:-$(record_dir)}")")"
     [ -n "$given" ] && retry="$retry --title $(shell_word "$given")"
+    # The page is in the panel, so what its links point at is read all the same
+    explain_code_held "$n" "$md"
     echo "explainer: page $n is shown, but the record could not keep it (see above): record it with: $retry"
+    explain_code_print
     return 1
   fi
   release_lock 7
-  if [ -n "$page" ] && [ "$page" != "$shown" ]; then echo "explainer: page $n rewritten (${title}); the reader sees it when paging back"; return 0; fi
+  # Read the code of the page's links now that the page is on screen and its lock is let go: a slow
+  # read (gh) goes on while the reader has the page. What it found is the last thing printed, on every
+  # way out below (explain_code_print)
+  explain_code_held "$n" "$md"
+  if [ -n "$page" ] && [ "$page" != "$shown" ]; then
+    echo "explainer: page $n rewritten (${title}); the reader sees it when paging back"
+    explain_code_print
+    return 0
+  fi
   # The page reports back once it rendered: a broken diagram is caught here, not by the reader
   for ((i = 0; i < 20; i++)); do
     [ "$(jq -r '.page // 0' "$EXPLAIN/rendered.json" 2>/dev/null)" = "$n" ] && break
     sleep 0.5
   done
   if [ "$(jq -r '.page // 0' "$EXPLAIN/rendered.json" 2>/dev/null)" != "$n" ]; then
-    echo "explainer: page $n written, but the panel did not confirm it rendered (HUD closed?): $EXPLAIN/$file"; return 3
+    echo "explainer: page $n written, but the panel did not confirm it rendered (HUD closed?): $EXPLAIN/$file"
+    explain_code_print
+    return 3
   fi
   diagrams=$(jq -r '.diagrams // 0' "$EXPLAIN/rendered.json"); errors=$(jq -r '.errors | length' "$EXPLAIN/rendered.json")
   if [ "$errors" != 0 ]; then
     hidden_note "the page"
     echo "explainer: page $n shown with $errors problem(s): fix the source, then dw explain <file> --replace"
-    jq -r '.errors[] | "  - " + . | gsub("[[:cntrl:]]"; "")' "$EXPLAIN/rendered.json"; return 1
+    jq -r '.errors[] | "  - " + . | gsub("[[:cntrl:]]"; "")' "$EXPLAIN/rendered.json"
+    explain_code_print
+    return 1
   fi
   hidden_note "the page"
   echo "explainer: page $n shown (${title}; diagrams: $diagrams)"
+  explain_code_print
 }
 
 # Show a short explanation in a popup beside the thing it explains (selected code, a button, a row).
@@ -1932,6 +2530,8 @@ OSA
 prepare_assets() {
   mkdir -p "$EXPLAIN" "$DW_HOME/mirror"
   cp "$SKILL_DIR/explainer/effects.html" "$EXPLAIN/effects.html" 2>/dev/null
+  # The page the Code preview draws a file in (its page is built by the HUD's own panel)
+  cp "$SKILL_DIR/explainer/code.html" "$EXPLAIN/code.html" 2>/dev/null
   # The Mirror's page is built from packages/mirror and committed: the HUD loads this copy
   cp "$SKILL_DIR/packages/mirror/dist/index.html" "$DW_HOME/mirror/index.html" 2>/dev/null
   if [ -f "$DW_HOME/sounds/sounds.json" ] && [ ! "$SKILL_DIR/sounds/synth.py" -nt "$DW_HOME/sounds/sounds.json" ]; then return 0; fi
@@ -1979,6 +2579,8 @@ cmd_start() {
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json"
+  # What was read for those pages' links goes too (under its own lock: a read may still be keeping one)
+  explain_code_clear
   # A resumed walkthrough gets its pages back before the HUD starts: the HUD takes pages that are there
   # at launch as already read, so the panel stays open or closed as the user left it
   [ -z "$restore" ] || explain_restore "$restore"
@@ -2028,7 +2630,7 @@ cmd_start() {
 # Put the pages of the record in DIR back into the explainer under their numbers, the newest one
 # current. Sets RESTORED_COUNT and RESTORED_LAST. Called by start (for resume) before the HUD launches.
 explain_restore() {
-  local dir="$1" page n title step problems stand_in sections
+  local dir="$1" page n title step problems stand_in sections restored=""
   RESTORED_COUNT=0; RESTORED_LAST=0
   explain_vendor
   mkdir -p "$EXPLAIN/pages"
@@ -2072,10 +2674,14 @@ explain_restore() {
       continue
     fi
     RESTORED_COUNT=$((RESTORED_COUNT + 1))
+    restored="$restored $n"
   done < <(record_pages "$dir")
   rm -f "$problems" "$stand_in" "$sections"
   # What was marked as read, the notes understood and the achievements come back with the pages
   [ -f "$dir/progress.json" ] && cp "$dir/progress.json" "$EXPLAIN/progress.json"
+  # The code the links of each page built point at (a stand-in has no link): the report is printed here
+  # shellcheck disable=SC2086
+  for n in $restored; do explain_code "$n" "$EXPLAIN/$(printf 'pages/%03d.md' "$n")"; done
   return 0
 }
 

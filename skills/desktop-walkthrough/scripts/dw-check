@@ -2421,20 +2421,1357 @@ else
   fail "capture copied short (exit $capture_code): $(ls "$scratch/golden-short" "$scratch/golden-short/baseline/pages" 2>&1 | tr '\n' ' ') / $(head -c 400 "$scratch/capture.out")"
 fi
 
+echo "== explain_code: the code the links of a page point at"
+# What these cases stand in for. git is the real git, run through a stand-in that keeps each call as a line of
+# $cw/git-calls (the state of dw's code lock at that moment, then the arguments, tab-separated) and shows the
+# real one no configuration of the user's and no GIT_* variable. gh is a script that answers as the contents
+# API would from the files under $cw/gh-root, or ends, hangs or fails as a case says; every call is a line of
+# $cw/gh-calls (GH_PROMPT_DISABLED, the lock's state, the arguments). Both come first on PATH for the dw
+# functions of these cases only (dw_in), and no case reaches the network: the remote URLs of the scratch
+# repositories are configuration, nothing more, but for the clone made with a filter (explain_code_cases_gh),
+# whose remote is a scratch repository on this disk that git can fetch from: that case is about git not doing
+# so. The pages are shown by no HUD: in_dw's stand-ins stay, and a case that needs the render confirmed says so
+cw="$scratch/code"
+mkdir -p "$cw/bin" "$cw/tmp" "$cw/gh-root" "$cw/work" "$cw/files"
+cat > "$cw/bin/git" <<'EOF'
+#!/bin/bash
+# git for the explain_code cases: the call is one line of $DW_CHECK_GIT_CALLS, then the real git
+{
+  printf '%s' "$(perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or do { print "none"; exit 0 }; print flock($f, LOCK_EX | LOCK_NB) ? "free" : "held"' "${DW_HOME:-/nonexistent}/explain/.dw-code-lock" 2>/dev/null)"
+  printf '\t%s' "$@"
+  printf '\n'
+} >> "${DW_CHECK_GIT_CALLS:-/dev/null}"
+exec env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_NAMESPACE \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 "$DW_CHECK_REAL_GIT" "$@"
+EOF
+cat > "$cw/bin/gh" <<'EOF'
+#!/bin/bash
+# gh for the explain_code cases: `gh api repos/<owner>/<repo>/contents/<path>?ref=<ref>` is answered from
+# $DW_CHECK_GH_ROOT/<owner>/<repo>/<ref>/<path>, as the contents API would. $DW_CHECK_GH_MODE says what else
+# it does: files (that, the default), hang (never answers: it ignores SIGALRM as a Go program does, keeps its
+# pid and its child's in $DW_CHECK_GH_PIDS, copies explain/index.json to $DW_CHECK_GH_INDEX, and writes
+# $DW_CHECK_GH_DONE only if nobody ended it, after $DW_CHECK_GH_HANG seconds, 60 by default), token (fails with $DW_CHECK_GH_TOKEN on its error output),
+# token-404 (the same after "HTTP 404"), garbage (succeeds with an answer that is no JSON), clears (removes
+# explain/code/ first, as dw explain --clear would in another terminal, then answers)
+set -u
+{
+  printf '%s\t' "${GH_PROMPT_DISABLED:-unset}"
+  printf '%s' "$(perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or do { print "none"; exit 0 }; print flock($f, LOCK_EX | LOCK_NB) ? "free" : "held"' "${DW_HOME:-/nonexistent}/explain/.dw-code-lock" 2>/dev/null)"
+  printf '\t%s' "$@"
+  printf '\n'
+} >> "${DW_CHECK_GH_CALLS:-/dev/null}"
+[ "${1:-}" = api ] || { echo "stand-in gh: only api is answered" >&2; exit 2; }
+mode="${DW_CHECK_GH_MODE:-files}"
+case "$mode" in
+  hang)
+    trap '' ALRM
+    cp "$DW_HOME/explain/index.json" "$DW_CHECK_GH_INDEX" 2>/dev/null
+    echo "$$" > "$DW_CHECK_GH_PIDS"
+    sleep "${DW_CHECK_GH_HANG:-60}" &
+    echo "$!" >> "$DW_CHECK_GH_PIDS"
+    wait
+    : > "$DW_CHECK_GH_DONE"
+    exit 1 ;;
+  token) printf 'gh: HTTP 401: Bad credentials (token %s)\n' "$DW_CHECK_GH_TOKEN" >&2; exit 1 ;;
+  token-404) printf 'gh: Not Found (HTTP 404), sent with token %s\n' "$DW_CHECK_GH_TOKEN" >&2; exit 1 ;;
+  garbage) printf 'this is not JSON\n'; exit 0 ;;
+  clears) rm -rf "$DW_HOME/explain/code" ;;
+esac
+parsed=$(perl -e '
+  $ARGV[0] =~ m{\Arepos/([^/]+)/([^/]+)/contents/(.*)\?ref=([^&]*)\z} or exit 1;
+  my @part = ($1, $2, $3, $4);
+  for (@part) { s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge }
+  print join("\t", @part);' "${2:-}") || { echo "stand-in gh: not a contents call: ${2:-}" >&2; exit 2; }
+IFS=$'\t' read -r owner repo path ref <<< "$parsed"
+file="$DW_CHECK_GH_ROOT/$owner/$repo/$ref/$path"
+# A path GitHub does not call a file: its type is what the file beside it says
+if [ -f "$file.dw-type" ]; then printf '{"type":"%s","size":10}\n' "$(cat "$file.dw-type")"; exit 0; fi
+if [ -d "$file" ]; then printf '[{"name":"inner.ts","type":"file","size":10}]\n'; exit 0; fi
+[ -f "$file" ] || { printf 'gh: Not Found (HTTP 404)\n' >&2; exit 1; }
+size=$(wc -c < "$file" | tr -d ' ')
+# GitHub sends no content for a file over 1 MB
+if [ "$size" -gt 1048576 ]; then printf '{"type":"file","size":%s,"encoding":"none","content":""}\n' "$size"; exit 0; fi
+perl -MMIME::Base64 -e '
+  local $/; my $data = <STDIN>; $data = "" unless defined $data;
+  printf "{\"type\":\"file\",\"size\":%d,\"encoding\":\"base64\",\"content\":\"%s\"}\n", length($data), join("\\n", split(/\n/, encode_base64($data)))' < "$file"
+EOF
+chmod +x "$cw/bin/git" "$cw/bin/gh"
+real_git=$(command -v git)
+
+# The real git for building the repositories: no configuration of the user's, one author, one date: the same
+# files make the same commit
+gitx() {
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_NAMESPACE \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+    GIT_AUTHOR_NAME=check GIT_AUTHOR_EMAIL=check@example.invalid GIT_COMMITTER_NAME=check GIT_COMMITTER_EMAIL=check@example.invalid \
+    GIT_AUTHOR_DATE=2026-01-01T00:00:00+0000 GIT_COMMITTER_DATE=2026-01-01T00:00:00+0000 \
+    "$real_git" -c commit.gpgsign=false -c init.defaultBranch=main "$@"
+}
+
+# Run "$@" in the folder DIR: the current folder is where dw looks for the repository a clone sits beside
+in_folder() { cd "$1" || return 1; shift; "$@"; }
+
+# A dw function ("$@") with the current folder DIR, the stand-ins first on PATH and every scratch file of dw's
+# in $cw/tmp (a file left there is one dw did not remove)
+dw_in() {
+  local dir="$1"
+  shift
+  PATH="$cw/bin:$PATH" TMPDIR="$cw/tmp" DW_CHECK_REAL_GIT="$real_git" DW_CHECK_GIT_CALLS="$cw/git-calls" \
+    DW_CHECK_GH_CALLS="$cw/gh-calls" DW_CHECK_GH_ROOT="$cw/gh-root" in_dw in_folder "$dir" "$@"
+}
+
+# A fresh state for a case: no explainer, no record, the stand-ins' logs empty, no scratch file
+fresh_state() {
+  rm -rf "$DW_HOME/explain" "$cw/tmp" "$cw/gh-pids" "$cw/gh-index" "$cw/gh-done"
+  rm -f "$DW_HOME/record_dir"
+  mkdir -p "$cw/tmp" "$DW_HOME/explain"
+  : > "$cw/git-calls"
+  : > "$cw/gh-calls"
+}
+
+# A page of the links given, one bullet each, under a heading that is its title
+link_page() {
+  local file="$1" link
+  shift
+  printf '# コードの頁\n\n' > "$file"
+  for link in "$@"; do printf -- '- [x](%s)\n' "$link" >> "$file"; done
+}
+
+# The field FIELD of the entry KEY in the index dw explain keeps
+index_field() { jq -r --arg key "$1" --arg field "$2" '.files[$key][$field] // empty' "$DW_HOME/explain/code/index.json" 2>/dev/null; }
+# The keys of that index, one per line, sorted
+index_keys() { jq -r '.files | keys[]' "$DW_HOME/explain/code/index.json" 2>/dev/null; }
+# How many objects of the commit COMMIT the clone in DIR does not hold (asking this never fetches one)
+objects_lacking() { gitx -C "$1" rev-list --objects --missing=print "$2" 2>/dev/null | grep -c '^?'; }
+# How many lines a file has; the permission bits of a path
+lines_of() { grep -c '' "$1" 2>/dev/null; }
+mode_of() { /usr/bin/stat -f %Lp "$1" 2>/dev/null; }
+# The seconds since the epoch, to a hundredth
+clock_seconds() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
+# The files of the cases, in the folder DIR. Their bytes matter: line endings, a missing last line break,
+# bytes that are not UTF-8, a NUL after 7,999 and after 8,000 bytes, a file of 1,048,576 and of 1,048,577 bytes
+make_code_files() {
+  local dir="$1"
+  mkdir -p "$dir/src/dir" "$dir/pages" "$dir/app/(shop)" "$dir/docs" "$dir/lib"
+  printf 'line one\r\nline two ✓\r\n\tline three\r\nline four\r\nlast line without break' > "$dir/src/a.ts"
+  printf 'const s = `first\nsecond`;\n' > "$dir/src/b.ts"
+  printf 'export {}\n' > "$dir/src/dir/inner.ts"
+  printf 'export default function Page() {}\n' > "$dir/pages/[id].tsx"
+  printf 'export default 1\nexport const b = 2\n' > "$dir/app/(shop)/page.tsx"
+  printf '# 設計\n' > "$dir/docs/設計.md"
+  printf 'spaced\n' > "$dir/docs/my file.md"
+  printf '# shop\n' > "$dir/README.md"
+  printf '<?php\nclass Parser {}\n' > "$dir/lib/Parser.php"
+  : > "$dir/empty.txt"
+  printf 'a\0b\n' > "$dir/bin.dat"
+  perl -e 'print "a" x 7999, "\0"' > "$dir/nul-at-7999.dat"
+  perl -e 'print "a" x 8000, "\0", "tail\n"' > "$dir/nul-at-8000.dat"
+  printf 'caf\351\n' > "$dir/latin1.txt"
+  printf '\355\240\200\n' > "$dir/surrogate.txt"
+  printf '\364\220\200\200\n' > "$dir/above-10ffff.txt"
+  printf '😀 ok\n' > "$dir/emoji.txt"
+  perl -e 'print "x" x 1048577' > "$dir/big.txt"
+  perl -e 'print "x" x 1048575, "\n"' > "$dir/exact.txt"
+  printf 'text\n' > "$dir/linked.txt"
+  printf 'symlink' > "$dir/linked.txt.dw-type"
+}
+
+# sleep as a HUD that rendered the page at once: dw explain's wait finds $DW_CHECK_RENDERED (the panel's own
+# report, JSON) in rendered.json on its first look after a pause. Then "$@"
+panel_renders() {
+  sleep() { printf '%s\n' "$DW_CHECK_RENDERED" > "$DW_HOME/explain/rendered.json"; }
+  "$@"
+}
+
+# What dw start needs from the screen, the HUD and agent-desktop, replaced by stand-ins that do nothing:
+# the window of the owner, the HUD's launch, the session. Its own explainer, record and file handling stay.
+# Then "$@"
+start_stand_ins() {
+  need() { :; }
+  hud_alive() { return 1; }
+  end_ad_session() { :; }
+  agent-desktop() { return 0; }
+  owner_pid() { :; }
+  window_for_tty() { :; }
+  launch_hud() { :; }
+  focused_brief() { :; }
+  "$@"
+}
+
+# Like dw_in, with no gh on PATH: the system's folders, and jq, perl and the git wrapper beside them
+dw_in_without_gh() {
+  local dir="$1" tool
+  shift
+  rm -rf "$cw/bin-without-gh"
+  mkdir -p "$cw/bin-without-gh"
+  cp "$cw/bin/git" "$cw/bin-without-gh/git"
+  for tool in jq perl; do ln -s "$(command -v "$tool")" "$cw/bin-without-gh/$tool"; done
+  PATH="$cw/bin-without-gh:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$cw/tmp" DW_CHECK_REAL_GIT="$real_git" DW_CHECK_GIT_CALLS="$cw/git-calls" \
+    in_dw in_folder "$dir" "$@"
+}
+
+# "path=status" for each PATH the arguments after the key prefix name, in that order, each followed by a space
+statuses_of() {
+  local prefix="$1" path listed=""
+  shift
+  for path in "$@"; do listed="$listed$path=$(index_field "$prefix$path" status) "; done
+  printf '%s' "$listed"
+}
+
+# The repositories and the files the cases read. work/app is the current repository, work/shop the clone of
+# acme/shop beside it (origin git@work:acme/shop.git: a host alias). work/imposter, which sorts before it,
+# holds the same commit and an origin that only ends like acme/shop (https://github.com/notacme/shop.git), and
+# work/docs-only is a folder without a .git entry: neither may be taken for the clone
+build_code_world() {
+  make_code_files "$cw/files"
+  mkdir -p "$cw/work/app" "$cw/work/shop" "$cw/work/docs-only"
+  printf 'not a clone\n' > "$cw/work/docs-only/README"
+  ( cd "$cw/work/app" && gitx init -q . && gitx remote add origin git@github.com:acme/app.git && printf 'app\n' > README && gitx add README && gitx commit -q -m app ) || return 1
+  cp -R "$cw/files/." "$cw/work/shop/" || return 1
+  ( cd "$cw/work/shop" && gitx init -q . && gitx remote add origin git@work:acme/shop.git && gitx add -A && gitx commit -q -m shop && gitx tag v1.0 ) || return 1
+  cp -R "$cw/work/shop" "$cw/work/imposter" || return 1
+  gitx -C "$cw/work/imposter" remote set-url origin https://github.com/notacme/shop.git || return 1
+  # The public repository without a clone: acme/lib at the tag v2.0, and the same files at a commit
+  mkdir -p "$cw/gh-root/acme/lib" "$cw/gh-root/acme/shop"
+  ln -s "$cw/files" "$cw/gh-root/acme/lib/v2.0"
+  ln -s "$cw/files" "$cw/gh-root/acme/lib/$lib_commit"
+  # A commit of acme/shop that the clone does not have, which gh serves
+  ln -s "$cw/files" "$cw/gh-root/acme/shop/$far_commit"
+}
+
+# The cases. The variables below are the cases' own: the groups that follow read and set them (dynamic scope)
+explain_code_cases() {
+  local app="$cw/work/app" shop="$cw/work/shop" commit short entry file expected link C ws i form real result path holder dir tab=$'\t'
+  local lib_commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa far_commit=fedcba9876543210fedcba9876543210fedcba98
+  if ! build_code_world; then
+    fail "the repositories of the explain_code cases could not be made"
+    return 0
+  fi
+  commit=$(gitx -C "$shop" rev-parse HEAD)
+  if [ "${#commit}" != 40 ]; then
+    fail "the clone of the explain_code cases has no commit (got: $commit)"
+    return 0
+  fi
+  short="${commit:0:7}"
+  C="https://github.com/acme/shop/blob/$commit"
+  mkdir -p "$cw/empty"
+  explain_code_cases_clone
+  explain_code_cases_gh
+  explain_code_cases_report
+  explain_code_cases_cache
+  explain_code_cases_failures
+  explain_code_cases_pages
+}
+
+# A1, A2: a clone beside the current repository
+explain_code_cases_clone() {
+  entry="acme/shop@$commit:src/a.ts"
+  # Value: protects=the file a code link names is read from the clone beside the current repository, with no gh call and
+  #   no fetch, and kept byte for byte under explain/code/files/ with its status, source, size and number of lines in
+  #   index.json; the clone found is the one whose origin names acme/shop, not a folder whose name sorts first;
+  #   fails_when=the clone is not found, the bytes go through a text conversion (CRLF, a last line without a break, a
+  #   multibyte character), the entry holds another status, source, size or line count, or the remembered folder is the
+  #   decoy beside it;
+  #   why_new=dw read no code link before explain_code, so no case reached the clone path;
+  #   seam=PATH: the real git behind a wrapper that keeps its calls, on scratch repositories whose remote URLs are only
+  #   configuration; a gh stand-in script this case never calls; in_dw's no-op gate, ensure_hud and sleep, so dw explain
+  #   ends with 3 (the render is not confirmed);
+  #   no_claim=a clone of a real private repository, a git other than this machine's, what the HUD does with the index,
+  #   and that GitHub's API serves the same bytes (the gh stand-in is not GitHub);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (on PATH, not called here); in_dw's no-op gate, note_owner, ensure_hud,
+  #   explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: a page with one link to lines 3 to 5 of a file the clone beside the current repository has
+  fresh_state
+  link_page "$cw/page.md" "$C/src/a.ts#L3-L5"
+  # Act
+  dw_in "$app" cmd_explain "$cw/page.md"
+  # Assert
+  entry="acme/shop@$commit:src/a.ts"
+  file=$(index_field "$entry" file)
+  gitx -C "$shop" cat-file blob "$commit:src/a.ts" > "$cw/expected.txt"
+  expected=$(printf 'acme/shop\t%s' "$(cd "$shop" && pwd -P)")
+  if [ "$code" = 3 ] && [ "$(index_field "$entry" status)" = ok ] && [ "$(index_field "$entry" source)" = clone ] \
+    && [ "$(index_field "$entry" lines)" = 5 ] && [ "$(index_field "$entry" bytes)" = 71 ] && [[ "$file" =~ ^[0-9]{4}\.txt$ ]] \
+    && cmp -s "$cw/expected.txt" "$DW_HOME/explain/code/files/$file" && [ "$(index_keys)" = "$entry" ] \
+    && [ "$(jq -r '.v' "$DW_HOME/explain/code/index.json")" = 1 ] && [ "$(cat "$DW_HOME/explain/code/clones.tsv")" = "$expected" ] \
+    && [ "$(lines_of "$cw/gh-calls")" = 0 ] && ! grep -q 'code link' <<< "$out"; then
+    pass "dw explain reads a link's file from the clone beside the current repository and keeps it byte for byte"
+  else
+    fail "file from the clone (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300) / $(cat "$DW_HOME/explain/code/clones.tsv" 2>&1) / gh calls $(lines_of "$cw/gh-calls")"
+  fi
+
+  # Value: protects=the clone is found whichever way its origin is written (an SSH host alias, another case of letters, no
+  #   .git, a trailing slash), whether the page is built from the repository itself or from a linked worktree whose folder
+  #   is elsewhere, and a remembered folder is tried first and replaced when it no longer matches;
+  #   fails_when=an origin form is not matched, the main working tree is not taken from the common git folder (a linked
+  #   worktree finds no clone), the remembered folder is ignored or kept after it went stale, or only the first folder
+  #   beside the repository is looked at;
+  #   why_new=nothing looked for a clone before;
+  #   seam=PATH: the git wrapper on scratch repositories; explain_code is called directly (no page is built); the gh stand-in
+  #   is never called here;
+  #   no_claim=a host this machine has no alias for, a repository whose origin is not GitHub-shaped, and clones in places
+  #   other than beside the current repository;
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (on PATH, not called here); in_dw's no-op gate, note_owner, ensure_hud,
+  #   explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: a page with one link; four workspaces whose clone has one of the forms of origin; one whose current folder
+  # is a linked worktree of the repository beside the clone
+  link_page "$cw/page.md" "$C/src/a.ts#L1"
+  result=""
+  i=0
+  for form in git@work:acme/shop.git https://github.com/Acme/Shop.git ssh://git@github.com/acme/shop https://github.com/acme/shop/; do
+    i=$((i + 1))
+    ws="$cw/forms/$i"
+    rm -rf "$ws"
+    mkdir -p "$ws"
+    cp -R "$cw/work/app" "$ws/app"
+    cp -R "$cw/work/shop" "$ws/shop"
+    gitx -C "$ws/shop" remote set-url origin "$form"
+    fresh_state
+    # Act
+    dw_in "$ws/app" explain_code 1 "$cw/page.md"
+    result="$result$(index_field "$entry" status)/$(index_field "$entry" source)/$([ "$(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null)" = "$(printf 'acme/shop\t%s' "$(cd "$ws/shop" && pwd -P)")" ] && echo found || echo wrong) "
+  done
+  # A linked worktree in a folder that is not beside the clone: the repository beside the clone is its main working tree
+  ws="$cw/forms/worktree"
+  rm -rf "$ws" "$cw/elsewhere/app-wt"
+  mkdir -p "$ws" "$cw/elsewhere"
+  cp -R "$cw/work/app" "$ws/app"
+  cp -R "$cw/work/shop" "$ws/shop"
+  gitx -C "$ws/app" worktree add -q "$cw/elsewhere/app-wt" -b wt
+  fresh_state
+  dw_in "$cw/elsewhere/app-wt" explain_code 1 "$cw/page.md"
+  result="$result$(index_field "$entry" status)/$(index_field "$entry" source)/$([ "$(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null)" = "$(printf 'acme/shop\t%s' "$(cd "$ws/shop" && pwd -P)")" ] && echo found || echo wrong)"
+  # Assert: ok from a clone, in the folder asked for, in each of the five arrangements
+  if [ "$result" = "ok/clone/found ok/clone/found ok/clone/found ok/clone/found ok/clone/found" ]; then
+    pass "the clone is found by an SSH alias, a differently cased URL, a URL without .git, one with a trailing slash, and from a linked worktree"
+  else
+    fail "clone forms (status/source/folder per arrangement): $result"
+  fi
+
+  # Value: protects=a folder remembered in clones.tsv is the first one tried (a clone far from the repository is found
+  #   from a folder that has no repository at all), and a remembered folder that is gone is replaced by the clone found
+  #   beside the repository;
+  #   fails_when=clones.tsv is not read, is read after the other candidates, is not rewritten when its folder is stale,
+  #   or its row for another repository is dropped;
+  #   why_new=nothing remembered a clone before;
+  #   seam=PATH: the git wrapper on scratch repositories; explain_code is called directly; clones.tsv is written by
+  #   the case, in the form dw writes it;
+  #   no_claim=a clones.tsv written by another version of dw, and rows with a tab or a line break in the folder's name;
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (on PATH, not called here); in_dw's no-op gate, note_owner, ensure_hud,
+  #   explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: a clone far from the repository, remembered; a current folder that is no repository
+  fresh_state
+  rm -rf "$cw/elsewhere/shop-moved"
+  cp -R "$cw/work/shop" "$cw/elsewhere/shop-moved"
+  real=$(cd "$cw/elsewhere/shop-moved" && pwd -P)
+  mkdir -p "$DW_HOME/explain/code"
+  printf 'acme/other\t/nowhere\nacme/shop\t%s\n' "$real" > "$DW_HOME/explain/code/clones.tsv"
+  # Act
+  dw_in "$cw/empty" explain_code 1 "$cw/page.md"
+  result="$(index_field "$entry" status)/$(index_field "$entry" source)/$(cat "$DW_HOME/explain/code/clones.tsv")"
+  expected="ok/clone/$(printf 'acme/other\t/nowhere\nacme/shop\t%s' "$real")"
+  # Arrange (stale): the remembered folder is gone; the current repository has the clone beside it
+  fresh_state
+  mkdir -p "$DW_HOME/explain/code"
+  printf 'acme/other\t/nowhere\nacme/shop\t%s\n' "$cw/elsewhere/gone" > "$DW_HOME/explain/code/clones.tsv"
+  dw_in "$app" explain_code 1 "$cw/page.md"
+  # Assert
+  if [ "$result" = "$expected" ] && [ "$(index_field "$entry" source)" = clone ] \
+    && [ "$(cat "$DW_HOME/explain/code/clones.tsv")" = "$(printf 'acme/other\t/nowhere\nacme/shop\t%s' "$(cd "$shop" && pwd -P)")" ]; then
+    pass "a remembered clone is tried first, and a remembered folder that is gone is replaced by the one found beside the repository"
+  else
+    fail "remembered clone: first run [$result] wanted [$expected]; stale run: $(cat "$DW_HOME/explain/code/clones.tsv" 2>&1)"
+  fi
+}
+
+# A3, A4, A9: the file from gh, what each kind of file is, a path written with escapes
+explain_code_cases_gh() {
+  local gh_endpoint="" git_blobs lacking_made lacking_before lacking_after
+
+  # Value: protects=a file with no clone, or in a clone that lacks the commit, is read with gh (the contents API, prompts
+  #   off, the path and the ref percent-encoded) and kept as source gh; with neither a clone nor gh the entry is unread,
+  #   says why, and the page is shown as before;
+  #   fails_when=gh is not asked, is asked with prompts on or without the ref, the clone that lacks the commit is read
+  #   anyway (git cat-file blob), or a missing gh stops the command or removes the page;
+  #   why_new=dw made no gh call before explain_code, and no case ran without gh;
+  #   seam=PATH: a gh stand-in script that answers from files (it is not GitHub's API), the git wrapper on scratch
+  #   repositories, a PATH of the system's folders with jq, perl and the wrapper for the run without gh; in_dw's no-op gate,
+  #   ensure_hud and sleep, so dw explain ends with 3 (the render is not confirmed);
+  #   no_claim=a live read of a public file (done by hand, not here), gh's own authentication, a gh in the system's folders
+  #   (the run without gh is not checked then), and what the HUD does with an unread entry;
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); dw_in_without_gh (a PATH of the
+  #   system's folders with jq, perl and the git wrapper only); in_dw's no-op gate, note_owner, ensure_hud,
+  #   explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange (1): a link to a repository with no clone anywhere
+  fresh_state
+  link_page "$cw/page.md" "https://github.com/acme/lib/blob/v2.0/lib/Parser.php#L1-L2"
+  # Act
+  dw_in "$cw/empty" explain_code 1 "$cw/page.md"
+  # Assert (1)
+  entry="acme/lib@v2.0:lib/Parser.php"
+  file=$(index_field "$entry" file)
+  git_blobs=$(grep -c "${tab}cat-file${tab}blob${tab}" "$cw/git-calls")
+  if [ "$(index_field "$entry" status)" = ok ] && [ "$(index_field "$entry" source)" = gh ] && [ "$(index_field "$entry" lines)" = 2 ] \
+    && [[ "$file" =~ ^[0-9]{4}\.txt$ ]] && cmp -s "$cw/files/lib/Parser.php" "$DW_HOME/explain/code/files/$file" \
+    && [ "$(cat "$cw/gh-calls")" = "1${tab}free${tab}api${tab}repos/acme/lib/contents/lib/Parser.php?ref=v2.0" ] && [ "$git_blobs" = 0 ]; then
+    pass "a file with no clone is read with gh: prompts off, the ref in the endpoint, the code lock not held, the bytes kept"
+  else
+    fail "file from gh (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300) / gh calls: $(cat "$cw/gh-calls")"
+  fi
+  # Arrange (2): the clone beside the repository does not have this commit, gh does
+  fresh_state
+  link_page "$cw/page.md" "https://github.com/acme/shop/blob/$far_commit/src/b.ts#L1"
+  # Act
+  dw_in "$app" explain_code 1 "$cw/page.md"
+  # Assert (2): the clone was asked for the commit (git cat-file -e), not for the file's bytes
+  entry="acme/shop@$far_commit:src/b.ts"
+  git_blobs=$(grep -c "${tab}cat-file${tab}blob${tab}" "$cw/git-calls")
+  if [ "$(index_field "$entry" status)" = ok ] && [ "$(index_field "$entry" source)" = gh ] && [ "$git_blobs" = 0 ] \
+    && grep -Fq "${tab}cat-file${tab}-e${tab}$far_commit^{commit}" "$cw/git-calls" \
+    && [ "$(cut -f4 "$cw/gh-calls")" = "repos/acme/shop/contents/src/b.ts?ref=$far_commit" ]; then
+    pass "a clone that lacks the commit leaves the file to gh and its bytes are never asked of the clone"
+  else
+    fail "clone without the commit (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300) / git: $(cut -f2- "$cw/git-calls" | tr '\n' ';') / gh: $(cat "$cw/gh-calls")"
+  fi
+  # Arrange (3): no clone and no gh on PATH. A gh in the system's folders would make this run another one
+  fresh_state
+  link_page "$cw/page.md" "https://github.com/acme/lib/blob/v2.0/lib/Parser.php#L1-L2"
+  if PATH="/usr/bin:/bin:/usr/sbin:/sbin" command -v gh > /dev/null 2>&1; then
+    unchecked "dw explain without gh (a gh sits in the system's folders)"
+  else
+    # Act
+    dw_in_without_gh "$cw/empty" cmd_explain "$cw/page.md"
+    # Assert (3): unread with its reason, reported, the page built and listed, the exit status that of an unconfirmed render
+    if [ "$code" = 3 ] && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" status)" = unread ] \
+      && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" reason)" = "no local clone, and gh is not installed" ] \
+      && grep -Fxq "  - lib/Parser.php#L1-L2: no local clone, and gh is not installed" <<< "$out" \
+      && [ -f "$DW_HOME/explain/pages/001.html" ] && [ "$(jq -r '[.pages[].n] | join(",")' "$DW_HOME/explain/index.json")" = 1 ]; then
+      pass "with no clone and no gh the entry is unread and says so, and the page is built and listed as before"
+    else
+      fail "no clone, no gh (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300)"
+    fi
+  fi
+
+  # Value: protects=a clone made with a filter (git clone --filter=blob:none), which holds a commit without all its files, is
+  #   not made to fetch one: nothing arrives in it, a file it lacks is read through gh, a file it holds is still read from
+  #   it, a folder is told from its own listing, and a path gh answers 404 for is unread, never missing;
+  #   fails_when=dw's git may fetch (GIT_NO_LAZY_FETCH and GIT_ALLOW_PROTOCOL are not set for it: git then brings the file
+  #   from the clone's remote, with no time limit), a file the clone lacks is reported as not in the commit, or such a clone
+  #   is no longer read at all;
+  #   why_new=every other clone of these cases holds all its files, so git had nothing to fetch in any of them;
+  #   seam=PATH: the git wrapper, on a clone made with --filter=blob:none from a scratch repository on this disk, which git
+  #   can really fetch from (the arrangement fetches one file that way and counts it), and the gh stand-in script;
+  #   explain_code is called directly;
+  #   no_claim=a git older than 2.44, which does not know GIT_NO_LAZY_FETCH (GIT_ALLOW_PROTOCOL alone has to stop it,
+  #   and that was tried by hand only), a remote that asks for a credential or never answers, and a clone made with a
+  #   tree filter (it goes the same way, to gh);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; here
+  #   it could fetch from the scratch remote, and the case counts what arrived); the gh script (answers from files: not
+  #   GitHub, not the real gh); in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and sleep
+  #   (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: a remote on this disk that serves a filtered clone, the clone beside a repository, one file fetched into
+  # it (git can fetch from this remote: the count of what the clone lacks drops by one), and gh serving the commit
+  ws="$cw/filtered"
+  rm -rf "$ws"
+  mkdir -p "$ws/remote/acme"
+  cp -R "$cw/work/app" "$ws/app"
+  gitx clone -q --bare "$shop" "$ws/remote/acme/shop.git"
+  gitx -C "$ws/remote/acme/shop.git" config uploadpack.allowFilter true
+  gitx -C "$ws/remote/acme/shop.git" config uploadpack.allowAnySHA1InWant true
+  gitx clone -q --filter=blob:none --no-checkout "file://$ws/remote/acme/shop.git" "$ws/shop" > /dev/null 2>&1
+  lacking_made=$(objects_lacking "$ws/shop" "$commit")
+  gitx -C "$ws/shop" cat-file blob "$commit:src/b.ts" > /dev/null 2>&1
+  lacking_before=$(objects_lacking "$ws/shop" "$commit")
+  ln -s "$cw/files" "$cw/gh-root/acme/shop/$commit"
+  fresh_state
+  link_page "$cw/page.md" "$C/src/a.ts#L1" "$C/src/b.ts#L1" "$C/missing.ts#L1" "$C/src/dir"
+  # Act
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  # Assert: the clone lacks what it lacked, and each link has the status and the source of what the clone could give
+  lacking_after=$(objects_lacking "$ws/shop" "$commit")
+  rm -f "$cw/gh-root/acme/shop/$commit"
+  result="$(statuses_of "acme/shop@$commit:" src/a.ts src/b.ts missing.ts src/dir)$(index_field "acme/shop@$commit:src/a.ts" source)/$(index_field "acme/shop@$commit:src/b.ts" source)"
+  if [ "$lacking_made" -gt 1 ] && [ "$lacking_before" = "$((lacking_made - 1))" ] && [ "$lacking_after" = "$lacking_before" ] \
+    && [ "$result" = "src/a.ts=ok src/b.ts=ok missing.ts=unread src/dir=not-a-file gh/clone" ] \
+    && cmp -s "$cw/files/src/a.ts" "$DW_HOME/explain/code/files/$(index_field "acme/shop@$commit:src/a.ts" file)" \
+    && [ "$(cut -f4 "$cw/gh-calls" | tr '\n' ' ')" = "repos/acme/shop/contents/src/a.ts?ref=$commit repos/acme/shop/contents/missing.ts?ref=$commit " ]; then
+    pass "a clone made with a filter is not made to fetch: what it lacks is read through gh, what it holds from it, and nothing arrives in it"
+  else
+    fail "clone made with a filter: objects it lacked when made $lacking_made, before $lacking_before, after $lacking_after; $result / gh: $(cut -f4 "$cw/gh-calls" | tr '\n' ' ')"
+  fi
+
+  # Value: protects=each kind of file is told from the others, from a clone and from gh: a path that is no file, a folder, a
+  #   file over 1,048,576 bytes (and one of exactly that size is read), an empty file, a NUL in the first 8,000 bytes
+  #   (and one after them is not binary), bytes that are not UTF-8 (a lone Latin-1 byte, an encoded surrogate, a value over
+  #   U+10FFFF) and a valid 4-byte character; a path that gh answers 404 for is unread, never missing;
+  #   fails_when=a boundary moves (1,048,576 or 8,000), UTF-8 is judged more loosely than the standard (macOS iconv takes a
+  #   value over U+10FFFF) or more strictly, a status is named by its source, or the first file's status leaks into the next;
+  #   why_new=the clone and gh were never asked about kinds of files; the spec's own test of UTF-8 (iconv) passes bytes
+  #   that are not UTF-8 on this system;
+  #   seam=PATH: the git wrapper on scratch repositories, and the gh stand-in script, which gives GitHub's answer shapes
+  #   (an array for a folder, no content over 1 MB, a type other than file) but is not GitHub; explain_code is called
+  #   directly;
+  #   no_claim=GitHub's real answers for such files, a symlink or a submodule in a clone (git calls a symlink a blob, so the
+  #   clone reads its target text as a file), encodings other than UTF-8 that happen to be valid UTF-8, and UTF-8 with a
+  #   byte order mark (read as text);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); in_dw's no-op gate, note_owner,
+  #   ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange (1): one link to each kind of file, in the clone
+  fresh_state
+  link_page "$cw/page.md" "$C/missing.ts#L1" "$C/src/dir" "$C/big.txt" "$C/exact.txt" "$C/empty.txt" "$C/bin.dat" "$C/nul-at-7999.dat" \
+    "$C/nul-at-8000.dat" "$C/latin1.txt" "$C/surrogate.txt" "$C/above-10ffff.txt" "$C/emoji.txt" "$C/linked.txt"
+  # Act
+  dw_in "$app" explain_code 1 "$cw/page.md"
+  # Assert (1)
+  result=$(statuses_of "acme/shop@$commit:" missing.ts src/dir big.txt exact.txt empty.txt bin.dat nul-at-7999.dat nul-at-8000.dat latin1.txt surrogate.txt above-10ffff.txt emoji.txt linked.txt)
+  if [ "$result" = "missing.ts=missing src/dir=not-a-file big.txt=too-large exact.txt=ok empty.txt=empty bin.dat=binary nul-at-7999.dat=binary nul-at-8000.dat=ok latin1.txt=not-utf8 surrogate.txt=not-utf8 above-10ffff.txt=not-utf8 emoji.txt=ok linked.txt=ok " ] \
+    && [ "$(index_field "acme/shop@$commit:exact.txt" bytes)" = 1048576 ] && [ "$(index_field "acme/shop@$commit:exact.txt" lines)" = 1 ] \
+    && [ "$(index_field "acme/shop@$commit:nul-at-8000.dat" lines)" = 1 ] && [ "$(index_field "acme/shop@$commit:missing.ts" reason)" = "the path is not in that commit" ]; then
+    pass "a clone's files are told apart: missing, not a file, too large, empty, binary, not UTF-8, and the byte limits hold"
+  else
+    fail "statuses from the clone: $result"
+  fi
+  # Arrange (2): the same files from a repository with no clone, through gh
+  fresh_state
+  link_page "$cw/page.md" "https://github.com/acme/lib/blob/v2.0/missing.ts#L1" "https://github.com/acme/lib/blob/v2.0/src/dir" \
+    "https://github.com/acme/lib/blob/v2.0/big.txt" "https://github.com/acme/lib/blob/v2.0/exact.txt" "https://github.com/acme/lib/blob/v2.0/empty.txt" \
+    "https://github.com/acme/lib/blob/v2.0/bin.dat" "https://github.com/acme/lib/blob/v2.0/nul-at-7999.dat" "https://github.com/acme/lib/blob/v2.0/nul-at-8000.dat" \
+    "https://github.com/acme/lib/blob/v2.0/latin1.txt" "https://github.com/acme/lib/blob/v2.0/surrogate.txt" "https://github.com/acme/lib/blob/v2.0/above-10ffff.txt" \
+    "https://github.com/acme/lib/blob/v2.0/emoji.txt" "https://github.com/acme/lib/blob/v2.0/linked.txt"
+  # Act
+  dw_in "$cw/empty" explain_code 1 "$cw/page.md"
+  # Assert (2): the same statuses, but a path GitHub says 404 for is unread (it cannot tell a missing path from a repository it may not read)
+  result=$(statuses_of "acme/lib@v2.0:" missing.ts src/dir big.txt exact.txt empty.txt bin.dat nul-at-7999.dat nul-at-8000.dat latin1.txt surrogate.txt above-10ffff.txt emoji.txt linked.txt)
+  if [ "$result" = "missing.ts=unread src/dir=not-a-file big.txt=too-large exact.txt=ok empty.txt=empty bin.dat=binary nul-at-7999.dat=binary nul-at-8000.dat=ok latin1.txt=not-utf8 surrogate.txt=not-utf8 above-10ffff.txt=not-utf8 emoji.txt=ok linked.txt=not-a-file " ] \
+    && [ "$(index_field "acme/lib@v2.0:exact.txt" bytes)" = 1048576 ] && [ "$(index_field "acme/lib@v2.0:exact.txt" source)" = gh ] \
+    && [ "$(index_field "acme/lib@v2.0:missing.ts" reason)" = "GitHub answered 404: the path or the commit is not there, or the account gh uses cannot read the repository" ]; then
+    pass "gh's files are told apart the same way, and a 404 is unread with its reason, never missing"
+  else
+    fail "statuses from gh: $result / $(index_field "acme/lib@v2.0:missing.ts" reason)"
+  fi
+
+  # Value: protects=a path written with escapes reads the file with the decoded name from a clone and from gh (a bracket, a
+  #   space, an encoded multibyte name), and the endpoint gh gets has every character that is not a letter, digit or
+  #   - . _ ~ / written as %XX, whether the page wrote the link raw or escaped;
+  #   fails_when=the path is used as written (percent signs reach git), the decoded name is sent to gh unescaped (a space
+  #   or a bracket makes another request), or an escaped and a raw link of one file are read twice;
+  #   why_new=nothing decoded a path before explain_code;
+  #   seam=PATH: the git wrapper on scratch repositories and the gh stand-in script, which decodes the endpoint itself and
+  #   logs it as it received it; explain_code is called directly;
+  #   no_claim=GitHub's own decoding of its endpoint, names with characters outside UTF-8, and paths longer than the
+  #   system's limit;
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); in_dw's no-op gate, note_owner,
+  #   ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: links written with escapes to files in the clone, and the same to a repository with no clone, one of them raw
+  fresh_state
+  link_page "$cw/page.md" "$C/pages/%5Bid%5D.tsx#L1" "$C/docs/%E8%A8%AD%E8%A8%88.md#L1" "$C/docs/my%20file.md#L1" \
+    "https://github.com/acme/lib/blob/v2.0/pages/%5Bid%5D.tsx#L1" "https://github.com/acme/lib/blob/v2.0/docs/%E8%A8%AD%E8%A8%88.md#L1" \
+    "https://github.com/acme/lib/blob/v2.0/docs/my%20file.md#L1" "https://github.com/acme/lib/blob/v2.0/pages/[id].tsx"
+  # Act
+  dw_in "$app" explain_code 1 "$cw/page.md"
+  # Assert
+  gh_endpoint=$(cut -f4 "$cw/gh-calls" | tr '\n' ' ')
+  result=$(statuses_of "acme/shop@$commit:" "pages/[id].tsx" "docs/設計.md" "docs/my file.md")$(statuses_of "acme/lib@v2.0:" "pages/[id].tsx" "docs/設計.md" "docs/my file.md")
+  if [ "$result" = "pages/[id].tsx=ok docs/設計.md=ok docs/my file.md=ok pages/[id].tsx=ok docs/設計.md=ok docs/my file.md=ok " ] \
+    && [ "$(index_field "acme/shop@$commit:pages/[id].tsx" source)" = clone ] && [ "$(index_field "acme/lib@v2.0:docs/設計.md" source)" = gh ] \
+    && cmp -s "$cw/files/pages/[id].tsx" "$DW_HOME/explain/code/files/$(index_field "acme/shop@$commit:pages/[id].tsx" file)" \
+    && cmp -s "$cw/files/docs/設計.md" "$DW_HOME/explain/code/files/$(index_field "acme/lib@v2.0:docs/設計.md" file)" \
+    && [ "$gh_endpoint" = "repos/acme/lib/contents/pages/%5Bid%5D.tsx?ref=v2.0 repos/acme/lib/contents/docs/%E8%A8%AD%E8%A8%88.md?ref=v2.0 repos/acme/lib/contents/docs/my%20file.md?ref=v2.0 " ]; then
+    pass "an escaped path reads the file with the decoded name, and gh is asked with every segment and the ref escaped, once per file"
+  else
+    fail "paths with escapes: $result / gh endpoints: $gh_endpoint"
+  fi
+}
+
+# The report of a page with a link that shows nothing: the same page on every way out of dw explain
+gone_report() {
+  printf 'explainer: page %s: 1 of 1 code link shows no preview\n  - src/Gone.tsx#L1: the path is not in that commit (%s)' "$1" "$short"
+}
+
+# A5, A6, A7: what dw explain says, what it returns, and what a second run does not read again
+explain_code_cases_report() {
+  local first_blobs first_gh second_blobs second_gh third_blobs third_gh git_commands fourth_gh fourth_blobs locks
+
+  # Value: protects=dw explain says which links of a page show no preview, each with its path, its lines and its reason, in
+  #   the two-level form of the spec, and lists apart the links whose last line is past the end of their file; a page whose
+  #   links all resolve adds no line to the output;
+  #   fails_when=a status has no line, a line has no lines or reason, the commit suffix is missing for a 40-hex ref, the
+  #   past-the-end links are counted as failures or not listed, the plural forms are wrong, or a resolved page prints
+  #   anything;
+  #   why_new=dw said nothing about a link that points at nothing: the reader met it when pointing at it;
+  #   seam=PATH: the git wrapper on scratch repositories and the gh stand-in script (a 404 for a repository nobody has; not
+  #   GitHub's words); panel_renders, which makes the panel confirm the render so dw explain ends as it does with a HUD; in_dw's
+  #   no-op gate and ensure_hud;
+  #   no_claim=how the HUD shows an entry that is not ok, the wording on a terminal other than this one, and a page with
+  #   hundreds of links (the report grows with them);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); panel_renders (a sleep that
+  #   writes the panel's confirmation: no HUD showed the page); in_dw's no-op gate, note_owner, ensure_hud,
+  #   explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: one link of each kind, among links that resolve
+  fresh_state
+  link_page "$cw/page.md" "$C/src/Gone.tsx#L10-L20" "$C/src/dir" "$C/big.txt#L1" "$C/empty.txt" "$C/bin.dat#L1-L2" "$C/latin1.txt" \
+    "https://github.com/acme/ghost/blob/$lib_commit/x.ts#L2-L4" "$C/src/a.ts#L10-L12" "$C/src/a.ts#L5-L9" "$C/src/a.ts#L3-L5" \
+    "https://github.com/acme/lib/blob/$lib_commit/lib/Parser.php#L1"
+  # Act
+  DW_CHECK_RENDERED='{"page":1,"diagrams":0,"errors":[]}' dw_in "$app" panel_renders cmd_explain "$cw/page.md"
+  # Assert
+  expected=$(printf '%s\n' \
+    "explainer: page 1 shown (コードの頁; diagrams: 0)" \
+    "explainer: page 1: 7 of 11 code links show no preview" \
+    "  - src/Gone.tsx#L10-L20: the path is not in that commit ($short)" \
+    "  - src/dir: the path is not a file (a folder, a submodule or a link) ($short)" \
+    "  - big.txt#L1: the file is larger than 1 MiB (1,048,576 bytes) ($short)" \
+    "  - empty.txt: the file is empty ($short)" \
+    "  - bin.dat#L1-L2: the file is binary (a NUL byte in its first 8,000 bytes) ($short)" \
+    "  - latin1.txt: the file is not valid UTF-8 text ($short)" \
+    "  - x.ts#L2-L4: GitHub answered 404: the path or the commit is not there, or the account gh uses cannot read the repository (aaaaaaa)" \
+    "explainer: page 1: 2 code links point past the end of their files" \
+    "  - src/a.ts#L10-L12: the file has 5 lines" \
+    "  - src/a.ts#L5-L9: the file has 5 lines")
+  if [ "$code" = 0 ] && [ "$out" = "$expected" ]; then
+    pass "dw explain lists the links that show no preview with their lines and reasons, and those that point past the end of their file"
+  else
+    fail "report (exit $code): $out"
+  fi
+  # Arrange (a page whose links all resolve)
+  fresh_state
+  link_page "$cw/page.md" "$C/src/a.ts#L3-L5" "$C/README.md" "https://github.com/acme/lib/blob/v2.0/lib/Parser.php#L1"
+  # Act
+  DW_CHECK_RENDERED='{"page":1,"diagrams":0,"errors":[]}' dw_in "$app" panel_renders cmd_explain "$cw/page.md"
+  # Assert
+  if [ "$code" = 0 ] && [ "$out" = "explainer: page 1 shown (コードの頁; diagrams: 0)" ] && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" status)" = ok ]; then
+    pass "a page whose links all resolve adds no line to dw explain's output"
+  else
+    fail "resolved page (exit $code): $out"
+  fi
+
+  # Value: protects=dw explain ends with the status it had before explain_code (0 shown, 1 with render problems or a record
+  #   that could not keep the page, 3 when the panel did not confirm, 0 for a rewrite of an earlier page) and prints the
+  #   code report last, after the command's own line, on each of those ways out;
+  #   fails_when=a way out is missed (a report lost, or printed before the command's own line), a read or its report changes
+  #   the status, or a failure in reading stops the command before it says the page is shown;
+  #   why_new=the report is held back and printed on five different ways out of dw explain, none of them ran with a link
+  #   that shows no preview;
+  #   seam=PATH: the git wrapper on scratch repositories; panel_renders for the confirmed renders; a record whose lock a
+  #   background perl holds, for the record that cannot keep the page (DW_LOCK_WAIT=1); in_dw's no-op gate and ensure_hud;
+  #   no_claim=a real HUD's confirmation, the exits from dw explain that come before a page is built (they print no report
+  #   because nothing is read), and statuses for pages with several unresolved links (the report is the same text);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (on PATH, not called here); panel_renders (a sleep that writes the panel's
+  #   confirmation: no HUD showed the page); hold_like_another_dw (a background perl that holds the lock, as another dw
+  #   would); in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no vendor
+  #   files, no renderer, no pause)
+  # Arrange and act, one way out at a time: a page with the link that is not in its commit
+  link_page "$cw/gone.md" "$C/src/Gone.tsx#L1"
+  link_page "$cw/ok.md" "$C/src/a.ts#L1"
+  result=""
+  # (1) the panel confirms the render
+  fresh_state
+  DW_CHECK_RENDERED='{"page":1,"diagrams":0,"errors":[]}' dw_in "$app" panel_renders cmd_explain "$cw/gone.md"
+  [ "$code" = 0 ] && [ "$out" = "$(printf '%s\n%s' "explainer: page 1 shown (コードの頁; diagrams: 0)" "$(gone_report 1)")" ] && result="${result}shown "
+  # (2) the panel reports a problem with the page
+  fresh_state
+  DW_CHECK_RENDERED='{"page":1,"diagrams":0,"errors":["boom"]}' dw_in "$app" panel_renders cmd_explain "$cw/gone.md"
+  [ "$code" = 1 ] && [ "$out" = "$(printf '%s\n%s\n%s' "explainer: page 1 shown with 1 problem(s): fix the source, then dw explain <file> --replace" "  - boom" "$(gone_report 1)")" ] && result="${result}problem "
+  # (3) the panel does not confirm
+  fresh_state
+  dw_in "$app" cmd_explain "$cw/gone.md"
+  [ "$code" = 3 ] && [ "$out" = "$(printf '%s\n%s' "explainer: page 1 written, but the panel did not confirm it rendered (HUD closed?): $DW_HOME/explain/pages/001.html" "$(gone_report 1)")" ] && result="${result}unconfirmed "
+  # (4) an earlier page is rewritten
+  fresh_state
+  dw_in "$app" cmd_explain "$cw/ok.md"
+  dw_in "$app" cmd_explain "$cw/ok.md"
+  dw_in "$app" cmd_explain "$cw/gone.md" --page 1
+  [ "$code" = 0 ] && [ "$out" = "$(printf '%s\n%s' "explainer: page 1 rewritten (コードの頁); the reader sees it when paging back" "$(gone_report 1)")" ] && result="${result}rewritten "
+  # (5) the record cannot keep the page
+  fresh_state
+  dir=$(two_page_record code-keeps)
+  printf '%s' "$dir" > "$DW_HOME/record_dir"
+  holder=$(hold_like_another_dw "$dir/pages/.dw-lock")
+  DW_LOCK_WAIT=1 dw_in "$app" cmd_explain "$cw/gone.md"
+  kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+  [ "$code" = 1 ] && grep -q 'the record could not keep it' <<< "$out" && [ "$(tail -n 2 <<< "$out")" = "$(gone_report 1)" ] && result="${result}unkept "
+  # Assert: all five ways out had the status and the last lines they should
+  if [ "$result" = "shown problem unconfirmed rewritten unkept " ]; then
+    pass "dw explain keeps its exit status and prints the code report last on every way out: shown, problem, unconfirmed, rewritten, unkept record"
+  else
+    fail "ways out that held: [$result]; last run (exit $code): $out"
+  fi
+
+  # Value: protects=a second dw explain of a page reads nothing it already has: no git cat-file blob and no gh call for
+  #   files that are ok at a 40-hex commit; an unread entry and a file at a tag are read again, and an unread entry that gh
+  #   can now answer becomes ok and is not read a fourth time; git never fetches, pulls or clones, and neither git nor gh
+  #   runs while dw holds the code lock;
+  #   fails_when=every run reads every file, a tag or an unread entry is kept as final, git is asked for anything but
+  #   rev-parse, config and cat-file, or a call is made with the lock held;
+  #   why_new=nothing cached a read before explain_code;
+  #   seam=PATH: the git wrapper, which logs each call with the lock's state at that moment, on scratch repositories, and the
+  #   gh stand-in script, which logs each call the same way; the first runs go through dw explain and the repeated ones call
+  #   explain_code on the page file (the page build is not what is counted);
+  #   no_claim=that a tag is read again after it moves (the scratch tag never moves), network failures other than a 404, and
+  #   the time a run takes;
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); in_dw's no-op gate, note_owner,
+  #   ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: a page with two files in the clone and one from gh, all at 40-hex commits
+  fresh_state
+  link_page "$cw/page.md" "$C/src/a.ts#L3-L5" "$C/src/b.ts" "https://github.com/acme/lib/blob/$lib_commit/lib/Parser.php#L1"
+  # Act: dw explain, twice
+  dw_in "$app" cmd_explain "$cw/page.md"
+  first_blobs=$(grep -c "${tab}cat-file${tab}blob${tab}" "$cw/git-calls")
+  first_gh=$(lines_of "$cw/gh-calls")
+  git_commands=$(cut -f4 "$cw/git-calls" | sort -u | tr '\n' ' ')
+  locks=$( { cut -f1 "$cw/git-calls"; cut -f2 "$cw/gh-calls"; } | sort -u | tr '\n' ' ')
+  : > "$cw/git-calls"
+  : > "$cw/gh-calls"
+  dw_in "$app" cmd_explain "$cw/page.md"
+  second_blobs=$(grep -c "${tab}cat-file${tab}blob${tab}" "$cw/git-calls")
+  second_gh=$(lines_of "$cw/gh-calls")
+  # Assert
+  if [ "$first_blobs" = 2 ] && [ "$first_gh" = 1 ] && [ "$second_blobs" = 0 ] && [ "$second_gh" = 0 ] \
+    && [ "$git_commands" = "cat-file config rev-parse " ] && [ "$(lines_of "$cw/git-calls")" = 0 ] && [ "$locks" = "free " ]; then
+    pass "a second dw explain of a page whose files are ok at 40-hex commits runs git cat-file blob and gh zero times"
+  else
+    fail "second run: first blobs/gh $first_blobs/$first_gh, second $second_blobs/$second_gh, git commands [$git_commands], locks [$locks], git calls left: $(lines_of "$cw/git-calls")"
+  fi
+  # Arrange (read again): an unread file (a repository nobody has), a file at a tag, a file already ok
+  link_page "$cw/page2.md" "https://github.com/acme/ghost/blob/$lib_commit/README.md" "https://github.com/acme/shop/blob/v1.0/src/b.ts" "$C/src/a.ts#L1"
+  : > "$cw/git-calls"
+  : > "$cw/gh-calls"
+  # Act: three runs while the repository is unknown to gh, then one after it is known
+  dw_in "$app" explain_code 2 "$cw/page2.md"
+  first_blobs=$(grep -c "${tab}cat-file${tab}blob${tab}" "$cw/git-calls"); first_gh=$(lines_of "$cw/gh-calls")
+  : > "$cw/git-calls"; : > "$cw/gh-calls"
+  dw_in "$app" explain_code 2 "$cw/page2.md"
+  second_blobs=$(grep -c "${tab}cat-file${tab}blob${tab}" "$cw/git-calls"); second_gh=$(lines_of "$cw/gh-calls")
+  mkdir -p "$cw/gh-root/acme/ghost"
+  ln -s "$cw/files" "$cw/gh-root/acme/ghost/$lib_commit"
+  : > "$cw/git-calls"; : > "$cw/gh-calls"
+  dw_in "$app" explain_code 2 "$cw/page2.md"
+  third_blobs=$(grep -c "${tab}cat-file${tab}blob${tab}" "$cw/git-calls"); third_gh=$(lines_of "$cw/gh-calls")
+  : > "$cw/git-calls"; : > "$cw/gh-calls"
+  dw_in "$app" explain_code 2 "$cw/page2.md"
+  fourth_blobs=$(grep -c "${tab}cat-file${tab}blob${tab}" "$cw/git-calls"); fourth_gh=$(lines_of "$cw/gh-calls")
+  rm -rf "$cw/gh-root/acme/ghost"
+  # Assert: the tag is read each time (it can move), the unread file each time until it is ok, the ok file never
+  if [ "$first_blobs/$first_gh" = 1/1 ] && [ "$second_blobs/$second_gh" = 1/1 ] && [ "$third_blobs/$third_gh" = 1/1 ] \
+    && [ "$fourth_blobs/$fourth_gh" = 1/0 ] && [ "$(index_field "acme/ghost@$lib_commit:README.md" status)" = ok ]; then
+    pass "an unread entry and a file at a tag are read again; an unread file that gh can now answer is read once more, then kept"
+  else
+    fail "re-reading (blobs/gh per run): $first_blobs/$first_gh $second_blobs/$second_gh $third_blobs/$third_gh $fourth_blobs/$fourth_gh; ghost is $(index_field "acme/ghost@$lib_commit:README.md" status)"
+  fi
+}
+
+# What dw rebuild and dw resume need: pages 1 to 3 in the explainer, page 3 with a marker that has no partner (it keeps
+# its previous build, and a resume shows a stand-in), links on pages 1 and 2: PAGE1 and PAGE2 are their second links
+arrange_rebuild() {
+  fresh_state
+  mkdir -p "$DW_HOME/explain/pages"
+  printf '{"current":3,"pages":[{"n":1,"title":"一枚目","step":"","file":"pages/001.html"},{"n":2,"title":"二枚目","step":"","file":"pages/002.html"},{"n":3,"title":"三枚目","step":"","file":"pages/003.html"}]}\n' > "$DW_HOME/explain/index.json"
+  link_page "$DW_HOME/explain/pages/001.md" "$C/src/a.ts#L1" "$1"
+  link_page "$DW_HOME/explain/pages/002.md" "$C/src/b.ts" "$2"
+  printf '# 三枚目\n\n<!-- hud-only -->\n[x](%s)\n' "$C/docs/%E8%A8%AD%E8%A8%88.md#L1" > "$DW_HOME/explain/pages/003.md"
+}
+
+# The same pages as a record to resume (named code-resume), with the links of arrange_rebuild; page 3 is the one with
+# the marker that has no partner
+arrange_record() {
+  dir="$RECORDS/code-resume"
+  rm -rf "$dir"
+  mkdir -p "$dir/pages"
+  printf '# 記録：code-resume\n' > "$dir/journal.md"
+  link_page "$dir/pages/01-一枚目.md" "$C/src/a.ts#L1" "$1"
+  link_page "$dir/pages/02-二枚目.md" "https://github.com/acme/lib/blob/v2.0/lib/Parser.php#L1" "$2"
+  printf '# 三枚目\n\n<!-- hud-only -->\n[x](%s)\n' "$C/docs/%E8%A8%AD%E8%A8%88.md#L1" > "$dir/pages/03-三枚目.md"
+  printf '1\t\n2\t\n3\t\n' > "$dir/pages/sections.tsv"
+  fresh_state
+}
+
+# A6, A8, A10 and the cache's own limits: dw explain --rebuild and dw resume, the folder's modes, its removal
+explain_code_cases_cache() {
+  local rebuild_code rebuild_out resume_code resume_out old_umask rebuilt_at page1_at page2_at
+
+  # Value: protects=dw explain --rebuild and dw resume fill explain/code/ for every page they build, and for no page they do
+  #   not build (a page that keeps its previous build, a stand-in); their reports follow the command's own lines, in page
+  #   order;
+  #   fails_when=a page is skipped, a page that was not built is read, the code of a page read before its predecessor, or a
+  #   resume that clears the cache after the pages were read;
+  #   why_new=only dw explain read code; the cache of a walkthrough made before this version stayed empty until each page was
+  #   shown again;
+  #   seam=PATH: the git wrapper on scratch repositories and the gh stand-in script; start_stand_ins replaces dw start's
+  #   agent-desktop, HUD launch and window lookups (the explainer, record and file handling are dw's own); in_dw's no-op
+  #   gate and sleep;
+  #   no_claim=a real HUD that loads the pages, a resume of a record the owner made, and the record's own checks (they have
+  #   cases of their own above);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); start_stand_ins (need, hud_alive,
+  #   end_ad_session, agent-desktop, owner_pid, window_for_tty, launch_hud and focused_brief do nothing: no screen, no
+  #   HUD, no session); in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no
+  #   vendor files, no renderer, no pause)
+  # Arrange (rebuild): pages 1 and 2 with a link that is not in its commit each, page 3 whose marker has no partner
+  arrange_rebuild "$C/src/Gone.tsx#L1" "$C/src/Gone2.tsx#L1"
+  # Act
+  dw_in "$app" explain_rebuild
+  rebuild_code=$code
+  rebuild_out=$out
+  # Assert (rebuild)
+  expected=$(printf '%s\n' "acme/shop@$commit:src/Gone.tsx" "acme/shop@$commit:src/Gone2.tsx" "acme/shop@$commit:src/a.ts" "acme/shop@$commit:src/b.ts")
+  rebuilt_at=$(grep -n 'page(s) rebuilt' <<< "$rebuild_out" | head -n 1 | cut -d: -f1)
+  page1_at=$(grep -n '^explainer: page 1: 1 of 2 code links shows no preview' <<< "$rebuild_out" | head -n 1 | cut -d: -f1)
+  page2_at=$(grep -n '^explainer: page 2: 1 of 2 code links shows no preview' <<< "$rebuild_out" | head -n 1 | cut -d: -f1)
+  if [ "$rebuild_code" = 0 ] && [ "$(index_keys)" = "$expected" ] && [ -n "$rebuilt_at" ] && [ -n "$page1_at" ] && [ -n "$page2_at" ] \
+    && [ "$rebuilt_at" -lt "$page1_at" ] && [ "$page1_at" -lt "$page2_at" ]; then
+    pass "dw explain --rebuild reads the code of each page it built, not of the page that kept its build, and reports page by page after its own lines"
+  else
+    fail "rebuild (exit $rebuild_code): $rebuild_out / keys: $(index_keys | tr '\n' ' ')"
+  fi
+  # Arrange (resume): the same pages in a record
+  arrange_record "$C/src/Gone.tsx#L1" "$C/src/Gone2.tsx#L1"
+  # Act
+  dw_in "$app" start_stand_ins cmd_resume code-resume
+  resume_code=$code
+  resume_out=$out
+  # Assert (resume): page 3, a stand-in, was not read
+  expected=$(printf '%s\n' "acme/lib@v2.0:lib/Parser.php" "acme/shop@$commit:src/Gone.tsx" "acme/shop@$commit:src/Gone2.tsx" "acme/shop@$commit:src/a.ts")
+  if [ "$resume_code" = 0 ] && [ "$(index_keys)" = "$expected" ] && grep -q '^explainer: page 1: 1 of 2 code links shows no preview' <<< "$resume_out" \
+    && grep -q '^explainer: page 2: 1 of 2 code links shows no preview' <<< "$resume_out" && grep -q 'page 3 shows a stand-in' <<< "$resume_out"; then
+    pass "dw resume reads the code of each page it restored, not of the stand-in, though it starts by removing the old cache"
+  else
+    fail "resume (exit $resume_code): $resume_out / keys: $(index_keys | tr '\n' ' ')"
+  fi
+
+  # Value: protects=dw explain --rebuild and dw resume end with the status they had before explain_code, with and without
+  #   links that show no preview, and the unresolved links add their report and nothing else;
+  #   fails_when=a read or its report changes the status (a failed read, a failed report), or a page with only resolved
+  #   links prints a report line;
+  #   why_new=the two commands call explain_code after their own work and none of their cases had a link that shows nothing;
+  #   seam=PATH: the git wrapper on scratch repositories and the gh stand-in script; start_stand_ins for dw start's screen
+  #   and HUD calls; in_dw's no-op gate and sleep;
+  #   no_claim=the statuses these commands return when a page cannot be built (the cases above), and a resume that fails
+  #   before its pages (no such record);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); start_stand_ins (need, hud_alive,
+  #   end_ad_session, agent-desktop, owner_pid, window_for_tty, launch_hud and focused_brief do nothing: no screen, no
+  #   HUD, no session); in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no
+  #   vendor files, no renderer, no pause)
+  # Arrange and act: the same pages with and without links that show nothing
+  arrange_rebuild "$C/README.md" "$C/src/b.ts"
+  dw_in "$app" explain_rebuild
+  result="$code/$(grep -c 'code link' <<< "$out")"
+  arrange_rebuild "$C/src/Gone.tsx#L1" "$C/src/Gone2.tsx#L1"
+  dw_in "$app" explain_rebuild
+  result="$result $code/$(grep -c 'code link' <<< "$out")"
+  arrange_record "$C/README.md" "$C/src/b.ts"
+  dw_in "$app" start_stand_ins cmd_resume code-resume
+  result="$result $code/$(grep -c 'code link' <<< "$out")"
+  arrange_record "$C/src/Gone.tsx#L1" "$C/src/Gone2.tsx#L1"
+  dw_in "$app" start_stand_ins cmd_resume code-resume
+  result="$result $code/$(grep -c 'code link' <<< "$out")"
+  # Assert: status 0 each time; reports (two lines each of "code link") only for the unresolved ones
+  if [ "$result" = "0/0 0/2 0/0 0/2" ]; then
+    pass "dw explain --rebuild and dw resume keep their exit status with and without links that show no preview"
+  else
+    fail "status/'code link' lines for rebuild resolved, rebuild unresolved, resume resolved, resume unresolved: $result"
+  fi
+
+  # Value: protects=explain/code/ is private (mode 0700, its files 0600) whatever the umask of the caller, and dw explain
+  #   --clear and the start of a new walkthrough remove it;
+  #   fails_when=a folder or a file is left readable by others, the clear or the start leaves what was read for pages that
+  #   are gone, or either removes more than the cache (the lock file beside it, the explainer's other files);
+  #   why_new=nothing wrote explain/code/ before explain_code;
+  #   seam=PATH: the git wrapper on scratch repositories and the gh stand-in script; start_stand_ins for dw start's screen
+  #   and HUD calls; umask 022 set by the case, as a login shell has it; in_dw's no-op gate and sleep;
+  #   no_claim=access control lists, a state folder on another file system, and what a running HUD does when the folder goes;
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); start_stand_ins (need, hud_alive,
+  #   end_ad_session, agent-desktop, owner_pid, window_for_tty, launch_hud and focused_brief do nothing: no screen, no
+  #   HUD, no session); in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no
+  #   vendor files, no renderer, no pause)
+  # Arrange: a page with a file from the clone and a file from gh, run under the umask most accounts have
+  fresh_state
+  link_page "$cw/page.md" "$C/src/a.ts#L1" "https://github.com/acme/lib/blob/v2.0/lib/Parser.php#L1"
+  old_umask=$(umask)
+  umask 022
+  # Act
+  dw_in "$app" cmd_explain "$cw/page.md"
+  umask "$old_umask"
+  # Assert (modes)
+  result="$(mode_of "$DW_HOME/explain/code") $(mode_of "$DW_HOME/explain/code/files") $(mode_of "$DW_HOME/explain/code/index.json") $(mode_of "$DW_HOME/explain/code/clones.tsv") $(mode_of "$DW_HOME/explain/code/files/0001.txt") $(mode_of "$DW_HOME/explain/code/files/0002.txt")"
+  if [ "$result" = "700 700 600 600 600 600" ]; then
+    pass "explain/code/ is mode 0700 and its files 0600, whatever the umask"
+  else
+    fail "modes (code, files, index, clones, 0001, 0002): $result"
+  fi
+  # Act (clear): the lock file beside the folder stays
+  dw_in "$app" cmd_explain --clear
+  result="$([ -e "$DW_HOME/explain/code" ] && echo present || echo removed)/$code"
+  # Arrange and act (start): the cache again, then a new walkthrough
+  fresh_state
+  dw_in "$app" explain_code 1 "$cw/page.md"
+  [ -d "$DW_HOME/explain/code" ] && result="$result built"
+  dw_in "$app" start_stand_ins cmd_start --name code-fresh
+  result="$result/$([ -e "$DW_HOME/explain/code" ] && echo present || echo removed)/$code"
+  # Assert
+  if [ "$result" = "removed/0 built/removed/0" ]; then
+    pass "dw explain --clear and the start of a new walkthrough remove explain/code/"
+  else
+    fail "removal (cleared/exit built/started/exit): $result"
+  fi
+
+  # Value: protects=a result that cannot be kept is reported as unread ("could not be saved") and stops nothing, whether the
+  #   folder cannot be written or a link stands where the index goes (nothing is written through it), an index that is no
+  #   index is replaced, and a cache with 9,999 files is full: the next file is unread with its reason;
+  #   fails_when=a failed save aborts dw explain or is passed over in silence, dw writes through a link, a damaged index
+  #   stops every later read, or a 10,000th file is written;
+  #   why_new=nothing kept a read before explain_code;
+  #   seam=PATH: the git wrapper on scratch repositories; chmod on the folder for the case that cannot be written (not
+  #   run as root, where a folder cannot be made read-only); a link and a file the case puts where dw writes; in_dw's no-op
+  #   gate and sleep;
+  #   no_claim=a full disk, a read-only file system, and a lock another dw holds (the case on locks below);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (on PATH, not called here); in_dw's no-op gate, note_owner, ensure_hud,
+  #   explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange (1): the folder cannot be written
+  link_page "$cw/page.md" "$C/src/a.ts#L1"
+  if [ "$(id -u)" = 0 ]; then
+    unchecked "a result that cannot be kept is unread (the account is root: a folder cannot be made read-only)"
+  else
+    fresh_state
+    mkdir -p "$DW_HOME/explain/code"
+    chmod 500 "$DW_HOME/explain/code"
+    # Act
+    dw_in "$app" cmd_explain "$cw/page.md"
+    chmod 700 "$DW_HOME/explain/code"
+    # Assert (1)
+    if [ "$code" = 3 ] && [ "$(tail -n 2 <<< "$out")" = "$(printf 'explainer: page 1: 1 of 1 code link shows no preview\n  - src/a.ts#L1: could not be saved (%s)' "$short")" ] \
+      && [ ! -e "$DW_HOME/explain/code/index.json" ] && [ ! -e "$DW_HOME/explain/code/files" ]; then
+      pass "a result that cannot be kept is reported as unread, could not be saved, and dw explain ends as usual"
+    else
+      fail "folder that cannot be written (exit $code): $out"
+    fi
+  fi
+  # Arrange (2): a link where the index goes
+  fresh_state
+  mkdir -p "$DW_HOME/explain/code"
+  ln -s "$cw/outside.json" "$DW_HOME/explain/code/index.json"
+  rm -f "$cw/outside.json"
+  # Act
+  dw_in "$app" explain_code 1 "$cw/page.md"
+  # Assert (2)
+  if [ ! -e "$cw/outside.json" ] && grep -q 'src/a.ts#L1: could not be saved' <<< "$out" && [ -L "$DW_HOME/explain/code/index.json" ]; then
+    pass "dw does not write through a link where the index goes: the file is unread, could not be saved"
+  else
+    fail "index that is a link (exit $code): $out / outside: $(ls "$cw/outside.json" 2>&1)"
+  fi
+  # Arrange (3): an index that is no index
+  fresh_state
+  mkdir -p "$DW_HOME/explain/code"
+  printf '[1,2]\n' > "$DW_HOME/explain/code/index.json"
+  # Act
+  dw_in "$app" explain_code 1 "$cw/page.md"
+  # Assert (3)
+  if [ "$code" = 0 ] && [ "$(index_field "acme/shop@$commit:src/a.ts" status)" = ok ] && [ "$(jq -r '.v' "$DW_HOME/explain/code/index.json")" = 1 ]; then
+    pass "an index that is no index is replaced by one with the file just read"
+  else
+    fail "damaged index (exit $code): $out / $(cat "$DW_HOME/explain/code/index.json" 2>&1 | head -c 200)"
+  fi
+  # Arrange (4): 9,999 files already
+  fresh_state
+  mkdir -p "$DW_HOME/explain/code/files"
+  : > "$DW_HOME/explain/code/files/9999.txt"
+  # Act
+  dw_in "$app" explain_code 1 "$cw/page.md"
+  # Assert (4)
+  if [ "$(index_field "acme/shop@$commit:src/a.ts" status)" = unread ] && [ "$(index_field "acme/shop@$commit:src/a.ts" reason)" = "the cache is full: dw explain --clear empties it" ] \
+    && [ "$(ls "$DW_HOME/explain/code/files")" = 9999.txt ]; then
+    pass "a cache whose highest file is 9999.txt is full: the next file is unread, with the way out in its reason"
+  else
+    fail "full cache (exit $code): $out / $(ls "$DW_HOME/explain/code/files" | tr '\n' ' ') / $(index_field "acme/shop@$commit:src/a.ts" reason)"
+  fi
+}
+
+# A11, A12, A14 and the lock: a gh that fails or does not answer, a folder removed during a read, a lock another dw holds
+explain_code_cases_failures() {
+  local token=ghp_0123456789abcdefghijklmnopqrstuvwxyzAB started ended elapsed pid_alive pid waited leftover
+
+  # Value: protects=a gh that fails with a token-shaped string on its error output never has that string in a line dw
+  #   prints, in a file under the state folder or in a scratch file left behind, whatever the failure (an authentication
+  #   error, a 404, an answer that is not JSON), while the 404 is still told from the others by its words;
+  #   fails_when=gh's error output is shown, logged, copied into the index or kept in a scratch file, or a 404 hidden among
+  #   the words of a failure is read as another failure;
+  #   why_new=dw ran no gh before explain_code, so no case could print its error output;
+  #   seam=PATH: the gh stand-in script, which prints $DW_CHECK_GH_TOKEN (and the account's GH_TOKEN is set to the same string
+  #   in dw's environment) on its error output and exits 1, or exits 0 with an answer that is no JSON; the git wrapper; in_dw's
+  #   no-op gate, ensure_hud and sleep;
+  #   no_claim=the output of a real gh that fails (its wording differs), what gh itself writes to its own files, and a
+  #   token shaped otherwise than ghp_ (the case looks for the string it gave gh, not for token patterns);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); in_dw's no-op gate, note_owner,
+  #   ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: a page with a link that only gh can read
+  link_page "$cw/page.md" "https://github.com/acme/ghost/blob/$lib_commit/README.md#L1"
+  result=""
+  # Act, then assert, once for each way gh fails: an error with the token in it; the same after a 404; an answer that is no JSON
+  fresh_state
+  GH_TOKEN="$token" DW_CHECK_GH_TOKEN="$token" DW_CHECK_GH_MODE=token dw_in "$app" cmd_explain "$cw/page.md"
+  result="$result$code/$(grep -c -F -e "$token" <<< "$out")/$(grep -rlF -e "$token" "$DW_HOME" "$cw/tmp" 2>/dev/null | wc -l | tr -d ' ')/$(index_field "acme/ghost@$lib_commit:README.md" reason) "
+  fresh_state
+  GH_TOKEN="$token" DW_CHECK_GH_TOKEN="$token" DW_CHECK_GH_MODE=token-404 dw_in "$app" cmd_explain "$cw/page.md"
+  result="$result$code/$(grep -c -F -e "$token" <<< "$out")/$(grep -rlF -e "$token" "$DW_HOME" "$cw/tmp" 2>/dev/null | wc -l | tr -d ' ')/$(index_field "acme/ghost@$lib_commit:README.md" reason) "
+  fresh_state
+  GH_TOKEN="$token" DW_CHECK_GH_TOKEN="$token" DW_CHECK_GH_MODE=garbage dw_in "$app" cmd_explain "$cw/page.md"
+  result="$result$code/$(grep -c -F -e "$token" <<< "$out")/$(grep -rlF -e "$token" "$DW_HOME" "$cw/tmp" 2>/dev/null | wc -l | tr -d ' ')/$(index_field "acme/ghost@$lib_commit:README.md" reason)"
+  # Assert: status 3 as always, no line, no file holds the token, the reason is the one for that failure; no scratch file is left
+  if [ "$result" = "3/0/0/gh could not read it: check gh auth status and the network 3/0/0/GitHub answered 404: the path or the commit is not there, or the account gh uses cannot read the repository 3/0/0/gh could not read it: check gh auth status and the network" ] \
+    && [ -z "$(ls -A "$cw/tmp")" ]; then
+    pass "a gh that fails with a token on its error output leaves it in no printed line, no state file and no scratch file"
+  else
+    fail "token (status/lines/files/reason per failure): $result / scratch left: $(ls -A "$cw/tmp" | tr '\n' ' ')"
+  fi
+
+  # Value: protects=a gh that does not answer is ended after DW_CODE_WAIT seconds (with what it started, though it takes
+  #   SIGALRM as a Go program does), the page is already in explain/index.json when the read begins, the code lock is not
+  #   held while gh runs, that run of dw calls gh no second time (the other files are unread with the reason), a
+  #   rebuild of two pages makes one call in all, and dw explain ends as it does with a panel that did not confirm;
+  #   fails_when=the wait is not enforced (the stand-in goes on for a minute), gh runs before the page is listed or with the
+  #   lock held, a process of the stand-in survives, a second call is made, or the exit status changes;
+  #   why_new=a plain alarm and exec ends the program only when it takes SIGALRM, which gh does not: the spec's own line
+  #   would not have been caught by any case with a well-behaved stand-in;
+  #   seam=PATH: the gh stand-in script in its hang mode (it ignores SIGALRM, copies explain/index.json when it is called,
+  #   keeps its pids), the git wrapper, DW_CODE_WAIT=1; in_dw's no-op gate and ensure_hud and sleep; the time is measured
+  #   with generous margins for a loaded machine (the limit is 1 s, the stand-in hangs for 60 s, the case allows 30);
+  #   no_claim=a real gh waiting on a network (measured by hand against a server that never answers: ended at the limit,
+  #   exit 124), a connection that answers slowly, and the 2 s a process that ignores SIGTERM is given before SIGKILL;
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); in_dw's no-op gate, note_owner,
+  #   ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: a page with three links that only gh can read
+  fresh_state
+  link_page "$cw/page.md" "https://github.com/acme/ghost/blob/$lib_commit/README.md" "https://github.com/acme/ghost/blob/$lib_commit/docs/設計.md" \
+    "https://github.com/acme/other/blob/$lib_commit/README.md"
+  # Act
+  started=$(clock_seconds)
+  DW_CODE_WAIT=1 DW_CHECK_GH_MODE=hang DW_CHECK_GH_PIDS="$cw/gh-pids" DW_CHECK_GH_INDEX="$cw/gh-index" DW_CHECK_GH_DONE="$cw/gh-done" dw_in "$app" cmd_explain "$cw/page.md"
+  ended=$(clock_seconds)
+  elapsed=$(perl -e 'printf "%d", $ARGV[1] - $ARGV[0]' "$started" "$ended")
+  # The stand-in and its child are gone, within a few seconds of the end of the run
+  pid_alive=0
+  for pid in $(cat "$cw/gh-pids" 2>/dev/null); do
+    waited=0
+    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 30 ]; do sleep 0.1; waited=$((waited + 1)); done
+    kill -0 "$pid" 2>/dev/null && pid_alive=$((pid_alive + 1))
+  done
+  # Assert
+  result=$(statuses_of "acme/ghost@$lib_commit:" README.md docs/設計.md)$(statuses_of "acme/other@$lib_commit:" README.md)
+  # gstack-timing-ok: the bounds are the contract, with room for a loaded machine: dw gives gh 1 s, so less means no
+  #   wait, and the stand-in hangs for 60 s, so 30 or more means dw waited for it
+  if [ "$code" = 3 ] && [ "$elapsed" -ge 1 ] && [ "$elapsed" -lt 30 ] && [ "$(lines_of "$cw/gh-calls")" = 1 ] && [ "$(cut -f2 "$cw/gh-calls")" = free ] \
+    && [ "$(jq -r '[.pages[].n] | join(",")' "$cw/gh-index" 2>/dev/null)" = 1 ] && [ ! -e "$cw/gh-done" ] && [ "$pid_alive" = 0 ] \
+    && [ "$(wc -l < "$cw/gh-pids" | tr -d ' ')" = 2 ] \
+    && [ "$result" = "README.md=unread docs/設計.md=unread README.md=unread " ] \
+    && [ "$(index_field "acme/other@$lib_commit:README.md" reason)" = "GitHub did not answer" ] \
+    && [ "$(tail -n 4 <<< "$out" | head -n 1)" = "explainer: page 1: 3 of 3 code links show no preview" ] && [ -z "$(ls -A "$cw/tmp")" ]; then
+    pass "a gh that does not answer is ended at DW_CODE_WAIT, with its child, after the page was listed; the other files are unread and gh is called once"
+  else
+    fail "gh that never answers (exit $code, $elapsed s, gh calls $(lines_of "$cw/gh-calls"), lock $(cut -f2 "$cw/gh-calls" | tr '\n' ' '), alive after $pid_alive, done marker $([ -e "$cw/gh-done" ] && echo present || echo absent), pages at the call [$(jq -r '[.pages[].n] | join(",")' "$cw/gh-index" 2>&1)]): $out"
+  fi
+  # Arrange (rebuild): two pages that each need gh; the first call hangs
+  arrange_rebuild "https://github.com/acme/ghost/blob/$lib_commit/README.md" "https://github.com/acme/other/blob/$lib_commit/README.md"
+  rm -f "$cw/gh-pids" "$cw/gh-index" "$cw/gh-done"
+  # Act
+  DW_CODE_WAIT=1 DW_CHECK_GH_MODE=hang DW_CHECK_GH_PIDS="$cw/gh-pids" DW_CHECK_GH_INDEX="$cw/gh-index" DW_CHECK_GH_DONE="$cw/gh-done" dw_in "$app" explain_rebuild
+  # Assert: one call for both pages; the other page's file is unread with the reason, and both reports are printed
+  if [ "$code" = 0 ] && [ "$(lines_of "$cw/gh-calls")" = 1 ] && [ "$(index_field "acme/other@$lib_commit:README.md" reason)" = "GitHub did not answer" ] \
+    && [ "$(grep -c 'GitHub did not answer' <<< "$out")" = 2 ] && [ ! -e "$cw/gh-done" ]; then
+    pass "after one gh call timed out a rebuild makes no further call: the next page's file is unread, GitHub did not answer"
+  else
+    fail "gh timeout across pages (exit $code, gh calls $(lines_of "$cw/gh-calls")): $out"
+  fi
+
+  # Value: protects=explain/code/ removed while a read is going on (dw explain --clear in another terminal) does not stop dw
+  #   explain or change its status, and what the read then keeps is a whole entry with its file: the entry's file is there
+  #   and holds the bytes read, no entry names a file that is gone, and no scratch file is left;
+  #   fails_when=the folder is assumed to be there when a result is kept, a result is kept without its file or the index
+  #   without its entry, or the removal makes dw explain fail;
+  #   why_new=nothing kept results while another dw could clear them;
+  #   seam=PATH: the gh stand-in script in its clears mode (it removes explain/code/ the first time it is called, then answers
+  #   as usual: a clear in another terminal that does not take dw's lock, as only dw's own functions do), the git wrapper; in_dw's
+  #   no-op gate, ensure_hud and sleep;
+  #   no_claim=a clear that takes the lock (the case on locks below), the clear's own archive of the pages, and a read that
+  #   ends after dw explain --clear finished its own work (the stand-in removes the folder mid-read, as a clear would);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); in_dw's no-op gate, note_owner,
+  #   ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: the cache already holds a file; a page links a file only gh can read, then a file from the clone
+  fresh_state
+  link_page "$cw/first.md" "$C/README.md"
+  dw_in "$app" explain_code 1 "$cw/first.md"
+  link_page "$cw/page.md" "https://github.com/acme/lib/blob/v2.0/lib/Parser.php#L1" "$C/src/b.ts"
+  # Act: the first read of this page is gh's, which removes explain/code/ while it runs
+  DW_CHECK_GH_MODE=clears dw_in "$app" cmd_explain "$cw/page.md"
+  # Assert: both of this page's files are kept whole (the earlier one is gone with the folder)
+  result=""
+  for entry in "acme/lib@v2.0:lib/Parser.php" "acme/shop@$commit:src/b.ts"; do
+    file=$(index_field "$entry" file)
+    [ "$(index_field "$entry" status)" = ok ] && [ -f "$DW_HOME/explain/code/files/$file" ] && result="$result$file "
+  done
+  if [ "$code" = 3 ] && [ "$result" = "0001.txt 0002.txt " ] && cmp -s "$cw/files/lib/Parser.php" "$DW_HOME/explain/code/files/0001.txt" \
+    && cmp -s "$cw/files/src/b.ts" "$DW_HOME/explain/code/files/0002.txt" && [ "$(index_keys | wc -l | tr -d ' ')" = 2 ] \
+    && [ "$(ls "$DW_HOME/explain/code/files" | wc -l | tr -d ' ')" = 2 ] && [ -z "$(ls -A "$cw/tmp")" ] && ! grep -q 'code link' <<< "$out"; then
+    pass "explain/code/ removed during a read: dw explain ends as usual and what the read keeps is a whole entry with its file"
+  else
+    fail "folder removed during a read (exit $code): $out / $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 400) / $(ls "$DW_HOME/explain/code/files" 2>&1 | tr '\n' ' ')"
+  fi
+
+  # Value: protects=dw explain --clear takes the code lock to remove explain/code/: while another dw holds it the folder stays
+  #   and the clear says so, and once the lock is free the same clear removes it; a lock another dw holds does not stop a read,
+  #   whose result is then unread (could not be saved), and the command ends as usual;
+  #   fails_when=the clear removes the folder under a read that is keeping a result, the clear fails or hangs because of it,
+  #   or a read waits for ever for a lock or aborts dw explain;
+  #   why_new=nothing took the code lock before explain_code;
+  #   seam=a background perl that holds an exclusive lock on the lock file, as another dw would (hold_like_another_dw);
+  #   DW_LOCK_WAIT=1; PATH: the git wrapper; in_dw's no-op gate, ensure_hud and sleep;
+  #   no_claim=two real dw processes keeping results at the same moment (the lock is the file lock dw's other locks use), and
+  #   waits longer than a second;
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); hold_like_another_dw (a background perl that holds the lock, as another dw would); the gh script
+  #   (on PATH, not called here); in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and sleep
+  #   (no HUD, no vendor files, no renderer, no pause)
+  # Arrange (clear): a cache that holds a file, and another dw holding the code lock
+  fresh_state
+  link_page "$cw/page.md" "$C/src/a.ts#L1"
+  dw_in "$app" explain_code 1 "$cw/page.md"
+  holder=$(hold_like_another_dw "$DW_HOME/explain/.dw-code-lock")
+  # Act
+  DW_LOCK_WAIT=1 dw_in "$app" cmd_explain --clear
+  leftover=$([ -d "$DW_HOME/explain/code" ] && echo kept || echo removed)
+  result="$code/$leftover/$(grep -c 'could not be removed' <<< "$out")"
+  kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+  dw_in "$app" cmd_explain --clear
+  result="$result $code/$([ -d "$DW_HOME/explain/code" ] && echo kept || echo removed)"
+  # Arrange (read): the lock held again, an empty cache
+  fresh_state
+  holder=$(hold_like_another_dw "$DW_HOME/explain/.dw-code-lock")
+  # Act
+  DW_LOCK_WAIT=1 dw_in "$app" cmd_explain "$cw/page.md"
+  kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+  # Assert: the clear kept the folder while the lock was held, took it away once it was free; the read ended as usual
+  if [ "$result" = "0/kept/1 0/removed" ] && [ "$code" = 3 ] && [ "$(tail -n 1 <<< "$out")" = "  - src/a.ts#L1: could not be saved ($short)" ]; then
+    pass "the clear waits for the code lock and leaves the folder while another dw holds it; a held lock leaves a read unread, could not be saved"
+  else
+    fail "code lock (clear exit/folder/notes, then clear again; read exit $code): $result / $out"
+  fi
+}
+
+# Every row of fixtures/code-links/links.tsv through dw's own scan of a Markdown line, written as a link and between < >:
+# prints a line for each row the scan reads otherwise than the row says, then the counts. Called inside in_dw, which has
+# loaded dw's functions
+check_link_rows() {
+  local url kind owner repo ref path first last fragment got want rows=0 codes=0 others=0 bad=0
+  while IFS=$'\t' read -r url kind owner repo ref path first last; do
+    case "$url" in ''|'#'*) continue ;; esac
+    rows=$((rows + 1))
+    if [ "$kind" = code ]; then
+      codes=$((codes + 1))
+      want=$(printf '%s/%s@%s:%s\t%s\t%s\t%s\t%s\t%s\t%s' "$owner" "$repo" "$ref" "$path" "$owner" "$repo" "$ref" "$path" "$first" "$last")
+    else
+      others=$((others + 1))
+      want=""
+    fi
+    got=$(printf 'See [x](%s).\n' "$url" | code_links)
+    if [ "$got" != "$want" ]; then bad=$((bad + 1)); printf 'MISMATCH in a link: %s\n  got:  %s\n  want: %s\n' "$url" "$got" "$want"; fi
+    got=$(printf 'See <%s>\n' "$url" | code_links)
+    if [ "$got" != "$want" ]; then bad=$((bad + 1)); printf 'MISMATCH between < >: %s\n  got:  %s\n  want: %s\n' "$url" "$got" "$want"; fi
+  done < fixtures/code-links/links.tsv
+  # Line 0 at either end of a range names no lines: the rule the rows of the file pin for #L0 alone, here for the ranges
+  for fragment in '#L0-L5' '#L5-L0' '#L0-L0'; do
+    want=$(printf 'acme/shop@main:src/a.ts\tacme\tshop\tmain\tsrc/a.ts\t-\t-')
+    got=$(printf 'See [x](https://github.com/acme/shop/blob/main/src/a.ts%s).\n' "$fragment" | code_links)
+    if [ "$got" != "$want" ]; then bad=$((bad + 1)); printf 'MISMATCH in a range: %s\n  got:  %s\n  want: %s\n' "$fragment" "$got" "$want"; fi
+  done
+  printf 'rows=%s code=%s other=%s mismatches=%s\n' "$rows" "$codes" "$others" "$bad"
+}
+
+# What dw's scan reads of a link that is its own text, of one alone in square brackets within a sentence, and of
+# one alone on its line: the path and the lines of each, a line per link found. Called inside in_dw
+check_link_texts() {
+  local bracketed="https://github.com/acme/shop/blob/main/pages/[id].tsx#L3-L5"
+  printf '[%s](%s)\n' "$bracketed" "$bracketed" | code_links | cut -f 5-7
+  printf 'See [%s] there.\n' "$bracketed" | code_links | cut -f 5-7
+  printf '[%s]\n' 'https://github.com/acme/shop/blob/main/src/a.ts#L7' | code_links | cut -f 5-7
+}
+
+# A13, the fixture, the audience blocks and prepare_assets
+explain_code_cases_pages() {
+  local rows_code rows_other
+  # Value: protects=dw reads a code link as the fixture says every reader must: the owner and repository in lower case, the
+  #   ref as one segment, the path decoded once and judged after that (%2F is a separator, %2E%2E is .., a control byte
+  #   is refused), the lines (a column ignored, swapped when reversed, 0 or more than 9 digits or another fragment means
+  #   none), and every URL that is no code link (another host, http:, /tree/, /pull/, a ref that starts with -) is left
+  #   alone: the same rows the HUD's unit tests and the page's tests read;
+  #   fails_when=one row of fixtures/code-links/links.tsv is read otherwise than it says, written as a Markdown link or between
+  #   < >, or a range with line 0 at either end (#L0-L5, #L5-L0: no lines); this includes the rows for a%2Fb.ts, %2E%2E,
+  #   %00, %0A and a line number of twenty digits;
+  #   why_new=the three readers (dw, the HUD, the page) agree only if each is run against one list;
+  #   seam=dw's own code_links, called through in_dw on a line of Markdown built from each row; no git, gh or state folder;
+  #   no_claim=the HUD's and the page's readers (they have the same rows in their own tests), a link inside a page that
+  #   explain_filter cuts (the case on audience blocks below), and rows added to the fixture after this was written (the case
+  #   needs at least 20 code rows and 15 others);
+  #   stand-ins (none is the real thing): in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and
+  #   sleep (no HUD, no vendor files, no renderer, no pause)
+  # Act
+  in_dw check_link_rows
+  # Assert: no row disagrees, and the loop did read the file (it is not a pass because nothing was read)
+  rows_code=$(sed -n 's/^rows=[0-9]* code=\([0-9]*\) .*/\1/p' <<< "$out")
+  rows_other=$(sed -n 's/^rows=[0-9]* code=[0-9]* other=\([0-9]*\) .*/\1/p' <<< "$out")
+  if [ "$code" = 0 ] && [ "$(tail -n 1 <<< "$out" | sed 's/.*mismatches=//')" = 0 ] && [ "${rows_code:-0}" -ge 20 ] && [ "${rows_other:-0}" -ge 15 ]; then
+    pass "dw reads every row of fixtures/code-links/links.tsv as the row says ($rows_code code links, $rows_other that are not), in a link and between < >"
+  else
+    fail "link fixture (exit $code): $out"
+  fi
+
+  # Value: protects=the links are found in the Markdown as the spec says: inside a link whose path holds ( ) or [ ], at the end of
+  #   a sentence without the full stop, comma, colon, semicolon, question mark or exclamation mark that follows, in angle
+  #   brackets, in a table, and in a code block (a scan, not a Markdown parser); each is read with its whole path;
+  #   fails_when=a parenthesis or bracket of a path ends the link, a closing punctuation stays in the path, a link in a table
+  #   or angle brackets is missed, or a link in a code block is dropped;
+  #   why_new=nothing found a link in Markdown before explain_code;
+  #   seam=PATH: the git wrapper on scratch repositories; explain_code through dw explain; in_dw's no-op gate and sleep;
+  #   no_claim=links written in forms Markdown has otherwise (a link followed by the | of a table cell without a space
+  #   between them is read with the | in its fragment: its file is read, its lines are not);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (on PATH, not called here); in_dw's no-op gate, note_owner, ensure_hud,
+  #   explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: one link of each form, each to a file the clone has
+  fresh_state
+  printf '%s\n' '# 文中のリンク' '' \
+    "[x]($C/app/(shop)/page.tsx#L1-L2)" \
+    "[x]($C/pages/[id].tsx#L1)" \
+    "文末のリンクは $C/README.md." \
+    "括弧の中 ($C/src/b.ts)" \
+    "<$C/docs/%E8%A8%AD%E8%A8%88.md#L1>" \
+    "| 表 | [a]($C/src/dir/inner.ts#L1) |" \
+    "終わり: $C/emoji.txt; そして $C/linked.txt, 以上 $C/exact.txt?" \
+    '```' "$C/lib/Parser.php#L1" '```' > "$cw/page.md"
+  # Act
+  dw_in "$app" cmd_explain "$cw/page.md"
+  # Assert: the ten files' keys, each ok, and no key with a punctuation or a bracket cut off its path
+  expected=$(printf '%s\n' "acme/shop@$commit:README.md" "acme/shop@$commit:app/(shop)/page.tsx" "acme/shop@$commit:docs/設計.md" "acme/shop@$commit:emoji.txt" \
+    "acme/shop@$commit:exact.txt" "acme/shop@$commit:lib/Parser.php" "acme/shop@$commit:linked.txt" "acme/shop@$commit:pages/[id].tsx" "acme/shop@$commit:src/b.ts" \
+    "acme/shop@$commit:src/dir/inner.ts")
+  if [ "$code" = 3 ] && [ "$(index_keys)" = "$expected" ] && [ "$(jq -r '[.files[].status] | unique | join(",")' "$DW_HOME/explain/code/index.json")" = ok ] \
+    && ! grep -q 'code link' <<< "$out"; then
+    pass "links with ( ) or [ ] in the path, at the end of a sentence, in < >, in a table and in a code block are each read with their whole path"
+  else
+    fail "link forms (exit $code): $out / $(index_keys | sed "s/^acme\/shop@$commit://" | tr '\n' ' ')"
+  fi
+
+  # Value: protects=a link written as its own text ([url](url)) and a link alone in square brackets are read with their lines,
+  #   also when the path itself holds [ ]: the report then names the lines and a link past the end of its file is found;
+  #   fails_when=the scan runs through the ] that closes the Markdown brackets, so the fragment reads "L3-L5](https://…" and
+  #   the link has no lines, or a ] of the path itself ends the link;
+  #   why_new=the scan ended a link at a ) that closed nothing of the link, and at no ];
+  #   seam=dw's own code_links, called through in_dw on three lines of Markdown; no git, gh or state folder;
+  #   no_claim=a link directly followed by the | of a table cell (above), and what the HUD does with such a link (its page
+  #   gives it the href, never this scan);
+  #   stand-ins (none is the real thing): in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and
+  #   sleep (no HUD, no vendor files, no renderer, no pause)
+  # Act
+  in_dw check_link_texts
+  # Assert: the first line of Markdown holds its link twice and yields it once
+  expected=$(printf '%s\t%s\t%s\n' 'pages/[id].tsx' 3 5 'pages/[id].tsx' 3 5 'src/a.ts' 7 7)
+  if [ "$code" = 0 ] && [ "$out" = "$expected" ]; then
+    pass "a link that is its own text and a link alone in square brackets are read with their lines"
+  else
+    fail "links in their own brackets (exit $code): $out"
+  fi
+
+  # Value: protects=the links dw reads are those of the text the HUD shows: a link in a table and one in a hud-only block, and
+  #   not one in a handout-only block; every link of the page once, whatever the number of times it is written;
+  #   fails_when=the scan reads the Markdown as written (a handout-only link is read), or the text a Handout shows, or reads
+  #   a hud-only link not at all, or the same link twice is read or reported twice;
+  #   why_new=the audience markers decide what a page shows, and nothing connected them to the links;
+  #   seam=PATH: the git wrapper on scratch repositories and the gh stand-in script (a 404 for a repository nobody has, so every
+  #   link is listed, which makes the report the evidence); explain_code through dw explain; panel_renders; in_dw's no-op gate
+  #   and ensure_hud;
+  #   no_claim=audience markers inside a code fence or a code span (explain_filter's own cases above), and the Handout's
+  #   output (it reads no code);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); panel_renders (a sleep that
+  #   writes the panel's confirmation: no HUD showed the page); in_dw's no-op gate, note_owner, ensure_hud,
+  #   explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: links to a repository nobody has, so that each is listed: two in a table, one in a hud-only block, one in a
+  # handout-only block, and the first one again
+  fresh_state
+  printf '%s\n' '# 読者ごとの頁' '' \
+    '| リンク | 説明 |' '| --- | --- |' \
+    "| [a](https://github.com/acme/ghost/blob/$lib_commit/a.ts#L1) | 表 |" \
+    "| [b](https://github.com/acme/ghost/blob/$lib_commit/b.ts#L1) | 表 |" '' \
+    '<!-- hud-only -->' "HUD だけ: [c](https://github.com/acme/ghost/blob/$lib_commit/c.ts#L1)" '<!-- /hud-only -->' '' \
+    '<!-- handout-only -->' "配布物だけ: [d](https://github.com/acme/ghost/blob/$lib_commit/d.ts#L1)" '<!-- /handout-only -->' '' \
+    "もう一度 [a](https://github.com/acme/ghost/blob/$lib_commit/a.ts#L1)" > "$cw/page.md"
+  # Act
+  DW_CHECK_RENDERED='{"page":1,"diagrams":0,"errors":[]}' dw_in "$app" panel_renders cmd_explain "$cw/page.md"
+  # Assert: a, b, c are listed (3 of 3), once each; d is not read
+  if [ "$code" = 0 ] && grep -Fxq "explainer: page 1: 3 of 3 code links show no preview" <<< "$out" \
+    && [ "$(index_keys | sed 's/.*://' | tr '\n' ' ')" = "a.ts b.ts c.ts " ] && [ "$(grep -c '^  - ' <<< "$out")" = 3 ]; then
+    pass "the links read are those of the text the HUD shows: the table and the hud-only block, not the handout-only block, each once"
+  else
+    fail "audience blocks (exit $code): $out / $(index_keys | tr '\n' ' ')"
+  fi
+
+  # Value: protects=prepare_assets puts explainer/code.html beside the explainer's other pages (the Code preview's page the HUD
+  #   loads), without touching the sounds;
+  #   fails_when=the copy is dropped, or taken from another file, so a HUD built with the Code preview opens an empty page;
+  #   why_new=the page did not exist before this change;
+  #   seam=the sounds are marked up to date (a sounds.json newer than synth.py), so that prepare_assets renders nothing and
+  #   the case needs no python3; in_dw's stand-ins;
+  #   no_claim=the page's own contents (the page's tests read them), a HUD that loads it, and the Mirror's copy (its own case);
+  #   stand-ins (none is the real thing): in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and
+  #   sleep (no HUD, no vendor files, no renderer, no pause); a sounds.json the case writes (the sounds are not rendered)
+  # Arrange
+  fresh_state
+  rm -f "$DW_HOME/explain/code.html"
+  mkdir -p "$DW_HOME/sounds"
+  printf '{}\n' > "$DW_HOME/sounds/sounds.json"
+  # Act
+  in_dw prepare_assets
+  # Assert
+  if [ "$code" = 0 ] && cmp -s explainer/code.html "$DW_HOME/explain/code.html"; then
+    pass "prepare_assets copies explainer/code.html to the explainer's folder"
+  else
+    fail "prepare_assets (exit $code: $out): $(ls -la "$DW_HOME/explain/code.html" explainer/code.html 2>&1 | tr '\n' ' ')"
+  fi
+}
+
+# These cases run real git on scratch repositories; a machine without git says so and counts them as not checked
+if command -v git >/dev/null 2>&1; then
+  explain_code_cases
+else
+  unchecked "the explain_code cases (git is not installed)"
+fi
+
 echo "== The checks' arguments"
 # Written by the coverage audit of /gstack-ship.
-# Value: protects=a mistyped option stops scripts/check, hud-unit and hud-acting-check with exit 2, named on
-#   standard error, before anything runs;
+# Value: protects=a mistyped option stops scripts/check, hud-unit, hud-acting-check and hud-preview-check with
+#   exit 2, named on standard error, before anything runs;
 #   fails_when=an arm of a check's argument case is dropped or reordered, so a typo such as --screne runs the checks
 #   without what was asked for;
 #   why_new=no case runs these scripts with an option they do not take: CI and scripts/check pass none, --no-screen
 #   or --screen;
 #   seam=none;
-#   no_claim=-h and the exits of a run (1, 3); byte-for-byte copies of the three scripts stand in for them
-# Arrange: copies of the three scripts in a folder of their own. A check that ignored the option would find
+#   no_claim=-h and the exits of a run (1, 3); byte-for-byte copies of the four scripts stand in for them
+# Arrange: copies of the four scripts in a folder of their own. A check that ignored the option would find
 # nothing to run there, and scripts/check, which runs this file, could not run it again
 mkdir -p "$scratch/arguments/scripts"
-cp scripts/check scripts/hud-unit scripts/hud-acting-check "$scratch/arguments/scripts/"
+cp scripts/check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check "$scratch/arguments/scripts/"
 mistyped=--screne
 # Act
 "$scratch/arguments/scripts/check" "$mistyped" > "$scratch/arguments/check.out" 2> "$scratch/arguments/check.err"
@@ -2443,16 +3780,20 @@ check_code=$?
 unit_code=$?
 "$scratch/arguments/scripts/hud-acting-check" --no-screen "$mistyped" > "$scratch/arguments/acting.out" 2> "$scratch/arguments/acting.err"
 acting_code=$?
+"$scratch/arguments/scripts/hud-preview-check" --keep "$mistyped" > "$scratch/arguments/preview.out" 2> "$scratch/arguments/preview.err"
+preview_code=$?
 # Assert: exit 2, nothing on standard output, and a first line on standard error that names the option
 if [ "$check_code" = 2 ] && [ ! -s "$scratch/arguments/check.out" ] \
   && [ "$(head -n 1 "$scratch/arguments/check.err")" = "check: unknown argument: --screne (it takes --screen and -h)" ] \
   && [ "$unit_code" = 2 ] && [ ! -s "$scratch/arguments/unit.out" ] \
   && [ "$(head -n 1 "$scratch/arguments/unit.err")" = "hud-unit: unknown argument: --screne (it takes none; -h prints this text)" ] \
   && [ "$acting_code" = 2 ] && [ ! -s "$scratch/arguments/acting.out" ] \
-  && [ "$(head -n 1 "$scratch/arguments/acting.err")" = "hud-acting-check: unknown argument: --screne (it takes --no-screen, --keep and -h)" ]; then
-  pass "a mistyped option stops scripts/check, hud-unit and hud-acting-check with exit 2, named on standard error before anything runs"
+  && [ "$(head -n 1 "$scratch/arguments/acting.err")" = "hud-acting-check: unknown argument: --screne (it takes --no-screen, --keep and -h)" ] \
+  && [ "$preview_code" = 2 ] && [ ! -s "$scratch/arguments/preview.out" ] \
+  && [ "$(head -n 1 "$scratch/arguments/preview.err")" = "hud-preview-check: unknown argument: --screne (it takes --captures, --keep and -h)" ]; then
+  pass "a mistyped option stops scripts/check, hud-unit, hud-acting-check and hud-preview-check with exit 2, named on standard error before anything runs"
 else
-  fail "a mistyped option: check exit $check_code, $(head -n 1 "$scratch/arguments/check.err"); hud-unit exit $unit_code, $(head -n 1 "$scratch/arguments/unit.err"); hud-acting-check exit $acting_code, $(head -n 1 "$scratch/arguments/acting.err")"
+  fail "a mistyped option: check exit $check_code, $(head -n 1 "$scratch/arguments/check.err"); hud-unit exit $unit_code, $(head -n 1 "$scratch/arguments/unit.err"); hud-acting-check exit $acting_code, $(head -n 1 "$scratch/arguments/acting.err"); hud-preview-check exit $preview_code, $(head -n 1 "$scratch/arguments/preview.err")"
 fi
 
 # Written by the coverage audit of /gstack-ship.
@@ -2490,40 +3831,47 @@ check_help_code=$?
 unit_help_code=$?
 (cd "$scratch" && arguments/scripts/hud-acting-check -h) > "$scratch/arguments/acting-help.out" 2> "$scratch/arguments/acting-help.err"
 acting_help_code=$?
+(cd "$scratch" && arguments/scripts/hud-preview-check --help) > "$scratch/arguments/preview-help.out" 2> "$scratch/arguments/preview-help.err"
+preview_help_code=$?
 # Assert: exit 0, nothing on standard error, the usage from its first line to the line about -h itself
 if [ "$check_help_code" = 0 ] && [ ! -s "$scratch/arguments/check-help.err" ] \
   && [ "$(head -n 1 "$scratch/arguments/check-help.out")" = "check — static checks for the desktop-walkthrough skill; run before saving or committing it." ] \
   && grep -q '^ *scripts/check -h | --help  *this text$' "$scratch/arguments/check-help.out" \
   && [ "$unit_help_code" = 0 ] && [ ! -s "$scratch/arguments/unit-help.err" ] \
-  && [ "$(head -n 1 "$scratch/arguments/unit-help.out")" = "hud-unit — unit and render tests of the HUD's acting UI (the screen border and the acting label)." ] \
+  && [ "$(head -n 1 "$scratch/arguments/unit-help.out")" = "hud-unit — unit and render tests of the HUD's rules: the acting UI and the code preview." ] \
   && grep -q '^ *scripts/hud-unit -h | --help  *this text$' "$scratch/arguments/unit-help.out" \
   && [ "$acting_help_code" = 0 ] && [ ! -s "$scratch/arguments/acting-help.err" ] \
   && [ "$(head -n 1 "$scratch/arguments/acting-help.out")" = "hud-acting-check — the real HUD, made to act on a scratch state folder, read from inside its own process." ] \
-  && grep -q '^ *scripts/hud-acting-check -h | --help  *this text$' "$scratch/arguments/acting-help.out"; then
-  pass "-h and --help print the usage of scripts/check, hud-unit and hud-acting-check on standard output and exit 0, called by a relative path from another folder"
+  && grep -q '^ *scripts/hud-acting-check -h | --help  *this text$' "$scratch/arguments/acting-help.out" \
+  && [ "$preview_help_code" = 0 ] && [ ! -s "$scratch/arguments/preview-help.err" ] \
+  && [ "$(head -n 1 "$scratch/arguments/preview-help.out")" = "hud-preview-check — the real HUD on a scratch state folder, with code links to rest on, read from inside its own process." ] \
+  && grep -q '^ *scripts/hud-preview-check -h | --help  *this text$' "$scratch/arguments/preview-help.out"; then
+  pass "-h and --help print the usage of scripts/check, hud-unit, hud-acting-check and hud-preview-check on standard output and exit 0, called by a relative path from another folder"
 else
-  fail "-h: check exit $check_help_code, $(head -n 1 "$scratch/arguments/check-help.out") / $(head -n 1 "$scratch/arguments/check-help.err"); hud-unit exit $unit_help_code, $(head -n 1 "$scratch/arguments/unit-help.out") / $(head -n 1 "$scratch/arguments/unit-help.err"); hud-acting-check exit $acting_help_code, $(head -n 1 "$scratch/arguments/acting-help.out") / $(head -n 1 "$scratch/arguments/acting-help.err")"
+  fail "-h: check exit $check_help_code, $(head -n 1 "$scratch/arguments/check-help.out") / $(head -n 1 "$scratch/arguments/check-help.err"); hud-unit exit $unit_help_code, $(head -n 1 "$scratch/arguments/unit-help.out") / $(head -n 1 "$scratch/arguments/unit-help.err"); hud-acting-check exit $acting_help_code, $(head -n 1 "$scratch/arguments/acting-help.out") / $(head -n 1 "$scratch/arguments/acting-help.err"); hud-preview-check exit $preview_help_code, $(head -n 1 "$scratch/arguments/preview-help.out") / $(head -n 1 "$scratch/arguments/preview-help.err")"
 fi
 
 echo "== A check whose build fails"
 # Written by the coverage audit of /gstack-ship.
-# Value: protects=a hud-unit or hud-acting-check build that fails says so first in its S2 line, shows the compiler's
-#   errors, ends on its counts line and exits 1;
+# Value: protects=a hud-unit, hud-acting-check or hud-preview-check build that fails says so first in its S2 line,
+#   shows the compiler's errors, ends on its counts line and exits 1;
 #   fails_when=the S2 branch loses its counts line, prints the log after it or stops exiting 1, so a broken build ends
 #   on a compiler line or passes in scripts/check;
 #   why_new=every run in CI and scripts/check builds clean, so nothing reaches the S2 branch of either script;
 #   seam=none;
 #   no_claim=S1 (no swiftc) and the HUD's own compiler errors; copies of the scripts beside a hud folder whose one
-#   file is not Swift stand in
+#   file is not Swift stand in. Away from the screen (CI, another user over ssh) hud-preview-check says "not
+#   checked" before it builds: there the case holds it to that line and exit 3
 if ! command -v swiftc >/dev/null 2>&1; then
-  unchecked "a failed build of hud-unit or hud-acting-check ends on its counts line with exit 1 (swiftc is not installed)"
+  unchecked "a failed build of hud-unit, hud-acting-check or hud-preview-check ends on its counts line with exit 1 (swiftc is not installed)"
 else
-  # Arrange: copies of the two scripts beside a hud folder whose rules are not Swift
+  # Arrange: copies of the three scripts beside a hud folder whose rules are not Swift
   broken="$scratch/broken-build"
-  mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting"
-  cp scripts/hud-unit scripts/hud-acting-check "$broken/scripts/"
+  mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
+  cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
-  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud-tests/support/Report.swift hud-tests/unit/main.swift hud-tests/acting/main.swift; do
+  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud-tests/support/Report.swift \
+    hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
     : > "$broken/$empty"
   done
   # Act
@@ -2531,8 +3879,22 @@ else
   unit_build_code=$?
   "$broken/scripts/hud-acting-check" --no-screen > "$broken/acting.out" 2>&1
   acting_build_code=$?
+  "$broken/scripts/hud-preview-check" > "$broken/preview.out" 2>&1
+  preview_build_code=$?
+  # hud-preview-check reaches its build only at the screen; elsewhere its last line says it could not look
+  preview_build=wrong
+  if [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ]; then
+    if [ "$preview_build_code" = 1 ] \
+      && [ "$(head -n 1 "$broken/preview.out")" = "  ✗ S2 build: swiftc failed, expected the HUD and the check to compile; the compiler's errors follow" ] \
+      && grep -q 'ActingRules\.swift:1:[0-9]*: error' "$broken/preview.out" \
+      && tail -n 1 "$broken/preview.out" | grep -q '^hud-preview-check: 1 of 1 failed in [0-9][0-9]*\.0 s$'; then
+      preview_build=right
+    fi
+  elif [ "$preview_build_code" = 3 ] && tail -n 1 "$broken/preview.out" | grep -q '^hud-preview-check: not checked: N2, '; then
+    preview_build=right
+  fi
   # Assert: exit 1, the S2 line first, the compiler's error on the file that is not Swift, the counts line last
-  if [ "$unit_build_code" = 1 ] \
+  if [ "$unit_build_code" = 1 ] && [ "$preview_build" = right ] \
     && [ "$(head -n 1 "$broken/unit.out")" = "  ✗ S2 build: swiftc failed, expected the tests to compile; the compiler's errors follow" ] \
     && grep -q 'ActingRules\.swift:1:[0-9]*: error' "$broken/unit.out" \
     && tail -n 1 "$broken/unit.out" | grep -q '^hud-unit: 1 of 1 failed in [0-9][0-9]*\.0 s$' \
@@ -2540,9 +3902,9 @@ else
     && [ "$(head -n 1 "$broken/acting.out")" = "  ✗ S2 build: swiftc failed, expected the HUD and the check to compile; the compiler's errors follow" ] \
     && grep -q 'ActingRules\.swift:1:[0-9]*: error' "$broken/acting.out" \
     && tail -n 1 "$broken/acting.out" | grep -q '^hud-acting-check: 1 of 1 failed in [0-9][0-9]*\.0 s$'; then
-    pass "a failed build of hud-unit or hud-acting-check says so first, shows the compiler's errors, ends on its counts line and exits 1"
+    pass "a failed build of hud-unit, hud-acting-check or hud-preview-check says so first, shows the compiler's errors, ends on its counts line and exits 1"
   else
-    fail "a failed build: hud-unit exit $unit_build_code, $(head -n 1 "$broken/unit.out") / $(tail -n 1 "$broken/unit.out"); hud-acting-check exit $acting_build_code, $(head -n 1 "$broken/acting.out") / $(tail -n 1 "$broken/acting.out")"
+    fail "a failed build: hud-unit exit $unit_build_code, $(head -n 1 "$broken/unit.out") / $(tail -n 1 "$broken/unit.out"); hud-acting-check exit $acting_build_code, $(head -n 1 "$broken/acting.out") / $(tail -n 1 "$broken/acting.out"); hud-preview-check exit $preview_build_code, $(head -n 1 "$broken/preview.out") / $(tail -n 1 "$broken/preview.out")"
   fi
 fi
 
@@ -2563,7 +3925,7 @@ else
   failing="$scratch/failing-unit"
   mkdir -p "$failing/scripts" "$failing/hud" "$failing/hud-tests/support" "$failing/hud-tests/unit"
   cp scripts/hud-unit "$failing/scripts/"
-  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift "$failing/hud/"
+  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift "$failing/hud/"
   cp hud-tests/support/*.swift "$failing/hud-tests/support/"
   cat > "$failing/hud-tests/unit/main.swift" <<'SWIFT'
 import Foundation
@@ -2633,6 +3995,51 @@ else
       pass "the acting check's program refuses a folder without this run's marker and a folder a live HUD uses, and leaves both as they were"
     else
       fail "S3 on a folder that is not its own: no marker exit $no_marker_code, $(head -n 1 "$refused/no-marker.out"); live HUD exit $live_code, $(head -n 1 "$refused/live.out")"
+    fi
+  fi
+fi
+
+echo "== The preview check's program on a folder that is not its own"
+# Value: protects=the preview check's program refuses a folder without this run's marker and a folder a live HUD
+#   uses: S3 fails, exit 1, no HUD starts, and the folder is as it was;
+#   fails_when=one of S3's guards is dropped or loosened, so the program could start a HUD on somebody's state folder
+#   and remove that folder after a pass;
+#   why_new=the program has its own copy of the guards (hud-tests/preview/main.swift), and every run goes through
+#   scripts/hud-preview-check, which hands it a new folder with its marker;
+#   seam=none;
+#   no_claim=a first argument that is a flag and settings that arm a shortcut, as for the acting check's program
+if ! command -v swiftc >/dev/null 2>&1; then
+  unchecked "the preview check's program refuses a folder that is not its own (swiftc is not installed)"
+else
+  # Arrange: the program as the script builds it (unoptimised: the guards run before any HUD exists)
+  refused="$scratch/refused-preview"
+  mkdir -p "$refused/no-marker" "$refused/live"
+  program_sources=()
+  for file in hud/*.swift; do
+    [ "$file" = hud/main.swift ] || program_sources+=("$file")
+  done
+  if ! swiftc -swift-version 5 "${program_sources[@]}" hud-tests/support/*.swift hud-tests/preview/*.swift -o "$refused/program" 2> "$refused/build.log"; then
+    fail "the preview check's program did not build: $(head -n 3 "$refused/build.log" | tr '\n' ' ')"
+  else
+    # One folder holds somebody's file and no marker; the other holds this run's marker, quiet settings and
+    # the pid of a live process (this script's own)
+    printf 'somebody else wrote this\n' > "$refused/no-marker/note.txt"
+    printf 'run-of-this-case\n' > "$refused/live/.hud-preview-check"
+    printf '{"hud.toggleKey": 0, "stop.hotkey": 0}\n' > "$refused/live/settings.json"
+    printf '%s\n' "$$" > "$refused/live/hud.pid"
+    # Act
+    HUD_PREVIEW_CHECK_RUN=run-of-this-case "$refused/program" "$refused/no-marker" > "$refused/no-marker.out" 2>&1
+    no_marker_code=$?
+    HUD_PREVIEW_CHECK_RUN=run-of-this-case "$refused/program" "$refused/live" > "$refused/live.out" 2>&1
+    live_code=$?
+    # Assert: S3 fails and names the reason, exit 1, and neither folder lost or gained a file
+    if [ "$no_marker_code" = 1 ] && grep -q "^  ✗ S3 .*: no marker of this run in $refused/no-marker, expected" "$refused/no-marker.out" \
+      && [ "$(ls -A "$refused/no-marker")" = note.txt ] \
+      && [ "$live_code" = 1 ] && grep -q "^  ✗ S3 .*: a HUD is running on $refused/live (process $$), expected a folder no HUD uses" "$refused/live.out" \
+      && [ "$(ls -A "$refused/live" | tr '\n' ' ')" = ".hud-preview-check hud.pid settings.json " ]; then
+      pass "the preview check's program refuses a folder without this run's marker and a folder a live HUD uses, and leaves both as they were"
+    else
+      fail "S3 of the preview check on a folder that is not its own: no marker exit $no_marker_code, $(head -n 1 "$refused/no-marker.out"); live HUD exit $live_code, $(head -n 1 "$refused/live.out")"
     fi
   fi
 fi

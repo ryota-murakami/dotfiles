@@ -37,6 +37,10 @@ The panel of numbered pages that carry the reasoning.
 A short explanation shown beside the thing it explains.
 _Avoid_: popup, tooltip
 
+**Code preview**:
+The code a link on an Explainer page points at, in a panel of its own beside the Explainer: shown while the pointer rests on the link, kept once pinned.
+_Avoid_: popup, tooltip, peek, hover card
+
 **Prompt card**:
 The card that asks the user a question and offers its answers.
 _Avoid_: dialog, prompt (alone: that word is the user's message, below)

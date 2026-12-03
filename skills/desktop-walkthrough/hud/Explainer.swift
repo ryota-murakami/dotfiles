@@ -191,13 +191,15 @@ final class PageSelection {
 }
 
 extension HUD {
-    /// The surfaces Command-C can copy from. The note first: it floats over the explainer.
-    private var pageSelections: [PageSelection] { [notePopup.selection, explainer.selection] }
+    /// The surfaces Command-C can copy from. The code previews and the note first: they float over the explainer.
+    private var pageSelections: [PageSelection] { codePreviews.selections + [notePopup.selection, explainer.selection] }
 
     /// Wire Command-C to the reading surfaces and watch where the reader clicks. Called once at launch.
     func startCopyShortcut() {
         copyHotKey.onPress = { [weak self] in self?.pageSelections.first { $0.canCopy }?.copy() }
         for selection in pageSelections { selection.onChange = { [weak self] in self?.updateCopyHotKey() } }
+        // A code preview is made when it is first needed: its selection reports through here
+        codePreviews.onSelectionChange = { [weak self] in self?.updateCopyHotKey() }
         // Every click, in the HUD or in another app: only the surface under it keeps its selection for Command-C
         copyClickWatcher.start(isInside: { _ in false }, onOutside: { [weak self] in
             guard let self else { return }
@@ -370,6 +372,12 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     var onReading: (([String: Any]) -> Void)?
     /// A page finished loading: the number of the page on screen.
     var onPageLoaded: ((Int) -> Void)?
+    /// The page said which code link is under the pointer: its `href` as the page wrote it and its
+    /// box on screen, or nil when the pointer is on none (see {@link CodePreviews.linkChanged}).
+    var onCodeLink: ((String?, NSRect) -> Void)?
+    /// A page was loaded (true), or the panel was shown or put away (false): a code preview that
+    /// follows a link of the page goes with it (see {@link CodePreviews.explainerChanged}).
+    var onChange: ((Bool) -> Void)?
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -554,12 +562,14 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             shown = 0
             webView.loadHTMLString("", baseURL: nil)
             updateHeader()
+            onChange?(true)
             return
         }
         shown = n
         // Read access to the whole folder: pages load the shared libraries from `vendor/`
         webView.loadFileURL(URL(fileURLWithPath: "\(explainDir)/\(page.file)"), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
         updateHeader()
+        onChange?(true)
     }
 
     private func updateHeader() {
@@ -579,6 +589,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         panel.setConcealed(exists(mirrorSuspendPath))
         if wanted, !panel.isVisible { panel.orderFrontRegardless() }
         if !wanted, panel.isVisible { panel.orderOut(nil) }
+        onChange?(false)
     }
 
     /// Outline of the panel: its own green, stronger with "Increase contrast". Called at launch and
@@ -755,9 +766,26 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             selection.update(text: body["text"] as? String ?? "")
         case "reading":
             onReading?(body)
+        case "codeLink":
+            // What the page says is data: a link without a box on screen is no link
+            let box = screenRect(pageRect: body["rect"])
+            onCodeLink?(box == nil ? nil : body["href"] as? String, box ?? .zero)
         default:
             break
         }
+    }
+
+    /// A rectangle of the page on screen.
+    ///
+    /// @param value - `[left, top, width, height]` in CSS pixels of the page's viewport, as a message of the page holds it.
+    /// @returns The rectangle in screen points (bottom-left origin); nil when the value is no box a
+    ///   page can hold ({@link codeLinkPageBox}), or the panel is in no window.
+    private func screenRect(pageRect value: Any?) -> NSRect? {
+        guard let v = codeLinkPageBox(value), let window = webView.window else { return nil }
+        // CSS pixels times the zoom are the web view's points, counted from its top-left corner
+        let zoom = webView.pageZoom
+        let inView = NSRect(x: v[0] * zoom, y: v[1] * zoom, width: v[2] * zoom, height: v[3] * zoom)
+        return window.convertToScreen(webView.convert(inView, to: nil))
     }
 
     /// A page finished loading: the HUD gives it back what is kept for it (see Reading.swift).

@@ -1,0 +1,55 @@
+# One list of links for the three readers of a code link: dw (scripts/dw-check), the HUD
+# (hud-tests/unit/CodePreviewRulesTests.swift) and the page (packages/codepreview). Tab-separated:
+# url, kind (code: a code link; other: not one), then for a code link owner, repo, ref, path
+# (decoded), first and last line (- when the link names no lines). The url is the href as the page
+# hands it to the HUD.
+#url	kind	owner	repo	ref	path	first	last
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/board/Board.tsx#L289-L307	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/board/Board.tsx	289	307
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts#L12	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	12	12
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts#L10C5-L20C3	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	10	20
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts#L20-L10	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	10	20
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts#L0	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts#usage	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts#L10-20	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/README.md?plain=1#L5-L9	code	acme	shop	0123456789abcdef0123456789abcdef01234567	README.md	5	9
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts?plain=1	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/pages/%5Bid%5D.tsx#L1-L3	code	acme	shop	0123456789abcdef0123456789abcdef01234567	pages/[id].tsx	1	3
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/docs/%E8%A8%AD%E8%A8%88.md#L2	code	acme	shop	0123456789abcdef0123456789abcdef01234567	docs/設計.md	2	2
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/docs/my%20file.md#L1	code	acme	shop	0123456789abcdef0123456789abcdef01234567	docs/my file.md	1	1
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/pages/[id].tsx#L3	code	acme	shop	0123456789abcdef0123456789abcdef01234567	pages/[id].tsx	3	3
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/app/(shop)/page.tsx#L1-L5	code	acme	shop	0123456789abcdef0123456789abcdef01234567	app/(shop)/page.tsx	1	5
+https://github.com/Acme/Shop/blob/v5.9.0/lib/Parser.php#L41-L58	code	acme	shop	v5.9.0	lib/Parser.php	41	58
+https://github.com/acme/shop/blob/main/src/a.ts#L1	code	acme	shop	main	src/a.ts	1	1
+https://github.com/acme/shop/blob/feature/x/src/a.ts#L1	code	acme	shop	feature	x/src/a.ts	1	1
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a%zz.ts	other	-	-	-	-	-	-
+https://github.com/acme/shop/blob/-x/src/a.ts	other	-	-	-	-	-	-
+https://github.com/acme/shop/pull/12	other	-	-	-	-	-	-
+https://github.com/acme/shop/commit/0123456789abcdef0123456789abcdef01234567	other	-	-	-	-	-	-
+https://github.com/acme/shop/tree/main/src	other	-	-	-	-	-	-
+https://github.com/acme/shop/blame/main/src/a.ts#L1	other	-	-	-	-	-	-
+http://github.com/acme/shop/blob/main/src/a.ts	other	-	-	-	-	-	-
+https://gitlab.com/acme/shop/blob/main/src/a.ts	other	-	-	-	-	-	-
+https://github.com/acme/shop/blob/main/	other	-	-	-	-	-	-
+https://github.com/acme/shop/blob/main/a/../b.ts	other	-	-	-	-	-	-
+https://github.com/acme/shop/blob/main//a.ts	other	-	-	-	-	-	-
+https://github.com/acme/../blob/main/a.ts	other	-	-	-	-	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a%2Fb.ts	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a/b.ts	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts#L99999999999999999999	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/%2E%2E/b.ts	other	-	-	-	-	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a%00b.ts	other	-	-	-	-	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a%0Ab.ts	other	-	-	-	-	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts#L123456789	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	123456789	123456789
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts#L1234567890	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts#L10C	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts#L10x	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts#L10-L20x	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/a.ts	-	-
+https://github.com/acme/shop/blob/V5.9.0-RC1/lib/Parser.php#L1	code	acme	shop	V5.9.0-RC1	lib/Parser.php	1	1
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/v2/~lib_a-1.ts	code	acme	shop	0123456789abcdef0123456789abcdef01234567	src/v2/~lib_a-1.ts	-	-
+https://github.com/ac_me/shop/blob/main/a.ts	other	-	-	-	-	-	-
+https://github.com/-acme/shop/blob/main/a.ts	other	-	-	-	-	-	-
+https://github.com/acme/sh+op/blob/main/a.ts	other	-	-	-	-	-	-
+https://github.com/acme/shop/blob/ma~in/a.ts	other	-	-	-	-	-	-
+https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a%7Fb.ts	other	-	-	-	-	-	-
+https://github.com/acme/shop/blob/main/a/./b.ts	other	-	-	-	-	-	-
+https://github.com/acme/shop/blob/main	other	-	-	-	-	-	-

@@ -24,6 +24,26 @@
     "@dw/handout#test": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/hooks/secrets.ts", "$TURBO_ROOT$/explainer/page.html"]
+    },
+    "@dw/codepreview#typecheck": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/explainer/code.html",
+        "$TURBO_ROOT$/explainer/page.html",
+        "$TURBO_ROOT$/fixtures/code-links/links.tsv",
+        "$TURBO_ROOT$/scripts/dw"
+      ]
+    },
+    "@dw/codepreview#test": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/explainer/code.html",
+        "$TURBO_ROOT$/explainer/page.html",
+        "$TURBO_ROOT$/fixtures/code-links/links.tsv",
+        "$TURBO_ROOT$/scripts/dw"
+      ]
     }
   }
 }

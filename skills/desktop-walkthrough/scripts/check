@@ -6,10 +6,12 @@
 # each time). save-my-skill's save.sh runs this file whenever a skill ships one.
 #
 # Usage: scripts/check              exit 0 when every check passed; a missing optional tool is reported and skipped
-#        scripts/check --screen     also run scripts/hud-acting-check: the real HUD on a scratch state folder,
-#                                   made to act (a second status bar and the screen border show for about 20 s).
-#                                   Exit 3 when everything else passed and that check could not look ("not
-#                                   checked": no screen session, or no captures allowed): that is not a pass
+#        scripts/check --screen     also run scripts/hud-acting-check and scripts/hud-preview-check: the real HUD
+#                                   on a scratch state folder, made to act and to show code previews (a second
+#                                   status bar, the screen border, an explainer panel and code previews show for
+#                                   about a minute). Exit 3 when everything else passed and one of the two could
+#                                   not look ("not checked": no screen session, no captures allowed, or no page
+#                                   libraries): that is not a pass
 #        scripts/check -h | --help  this text
 set -u
 failed=""
@@ -42,12 +44,12 @@ run() {
 bash_syntax() {
   /bin/bash -n scripts/dw && /bin/bash -n scripts/check && /bin/bash -n scripts/typecheck-hooks && /bin/bash -n scripts/hud-golden \
     && /bin/bash -n scripts/handout-check && /bin/bash -n scripts/dw-check && /bin/bash -n scripts/hud-unit \
-    && /bin/bash -n scripts/hud-acting-check
+    && /bin/bash -n scripts/hud-acting-check && /bin/bash -n scripts/hud-preview-check
 }
 
 # bash 3.2 reads "$name（" as a longer variable name and stops with "unbound variable": brace it
 multibyte_after_variable() {
-  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check
+  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check
 }
 
 # The acting check's own sources build against the HUD (every hud/*.swift but its entry point): a
@@ -58,6 +60,15 @@ acting_check_types() {
     [ "$file" = hud/main.swift ] || sources+=("$file")
   done
   swiftc -typecheck "${sources[@]}" hud-tests/support/*.swift hud-tests/acting/*.swift
+}
+
+# The same for the preview check, which runs only with --screen too
+preview_check_types() {
+  local sources=() file
+  for file in hud/*.swift; do
+    [ "$file" = hud/main.swift ] || sources+=("$file")
+  done
+  swiftc -typecheck "${sources[@]}" hud-tests/support/*.swift hud-tests/preview/*.swift
 }
 
 # Manifest and hooks module as the engine reads them; only problems are printed
@@ -154,15 +165,16 @@ PY
 
 run "bash syntax (/bin/bash 3.2)" bash_syntax
 if command -v shellcheck >/dev/null 2>&1; then
-  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check
+  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check
 else
   echo "== shellcheck: skipped (brew install shellcheck)"
 fi
 run "bash 3.2: brace a variable followed by a multibyte character" multibyte_after_variable
 run "HUD: swiftc -typecheck" swiftc -typecheck hud/*.swift
 run "HUD acting check: swiftc -typecheck" acting_check_types
-# The acting UI's rules and the label's drawing, off screen (the U and V tests)
-run "HUD: unit and render tests of the acting UI" scripts/hud-unit
+run "HUD preview check: swiftc -typecheck" preview_check_types
+# The rules of the acting UI and of the code preview, and the label's drawing, off screen (the U and V tests)
+run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
 run "Handout renderer: swiftc -typecheck" swiftc -typecheck handout/*.swift
 run "Handout: codes, SKILL.md table and marker agree" handout_contract
 if command -v python3 >/dev/null 2>&1; then
@@ -214,8 +226,18 @@ if [ "$screen" = 1 ]; then
     failed="$failed
   - HUD: the acting check"
   fi
+  printf '== %s\n' "HUD: the preview check (scripts/hud-preview-check)"
+  scripts/hud-preview-check
+  preview=$?
+  # Status 3, as above: neither a failure nor a pass. Both checks are named when neither could look
+  if [ "$preview" = 3 ]; then
+    not_checked="${not_checked:+$not_checked and }scripts/hud-preview-check (its last line says why)"
+  elif [ "$preview" != 0 ]; then
+    failed="$failed
+  - HUD: the preview check"
+  fi
 else
-  echo "== HUD acting check: not run (scripts/check --screen runs it; a second status bar and the screen border show for about 20 s)"
+  echo "== HUD acting check and HUD preview check: not run (scripts/check --screen runs both; a second status bar, the screen border, an explainer panel and code previews show for about a minute)"
 fi
 
 if [ -n "$failed" ]; then
