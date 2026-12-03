@@ -26,9 +26,11 @@
 (*                                                                         *)
 (* Left out, on purpose: explain_code_held and the code cache (lock 9):    *)
 (* explain_code_clear's own comment says a read that ends after a clear    *)
-(* may put its entry back, and that this is harmless; file-system errors   *)
-(* (every failure path of the code leaves the state as it was and exits    *)
-(* non-zero); the page's diagram errors (a confirmed page is exit 0 or 1). *)
+(* may put its entry back, and that this is harmless; file-system failures *)
+(* (a failing record_page leaves the page in the panel but not in the      *)
+(* record and prints a retry, so RecordMatchesPanel is claimed only for    *)
+(* runs where no file operation fails); the page's diagram errors (a       *)
+(* confirmed page is exit 0 or 1). SKILL.md, Scope, has the full list.     *)
 (***************************************************************************)
 EXTENDS Integers, FiniteSets
 
