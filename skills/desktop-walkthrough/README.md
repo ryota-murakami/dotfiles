@@ -64,7 +64,7 @@ Until the bridge of a session has written its first transcript (a session that l
 
 - [agent-desktop](https://github.com/vercel-labs/agent-desktop) with Accessibility permission, `jq`, and Xcode Command Line Tools (`swiftc`, and `python3` for the sound effects: without it the HUD is silent). `scripts/dw doctor` checks them.
 - Terminal.app for the `dw term` commands.
-- To run `scripts/hud-acting-check`, `scripts/hud-preview-check --captures` or `scripts/check --screen` with their captures: Screen Recording allowed for the terminal they run in (System Settings, Privacy & Security, Screen & System Audio Recording). Without it the captures are reported as not checked; everything else in those checks runs.
+- To run `scripts/hud-acting-check`, `scripts/hud-preview-check --captures` or `scripts/check --screen` with their captures: Screen Recording allowed for the terminal they run in (System Settings, Privacy & Security, Screen & System Audio Recording). Without it the acting check's captures are reported as not checked (the preview check's pictures are for the eye: no assertion reads them); everything else in those checks runs.
 - To change the mirror's page or the protocol: Node 24 and pnpm (`pnpm install`, then `pnpm check`). Using the skill needs neither: the built page is in the repository.
 
 ## Use
