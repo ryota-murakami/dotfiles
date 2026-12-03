@@ -1,4 +1,4 @@
-// Render tests of hud/ActingLabel.swift (V1 to V8): the plate and its label drawn off screen at
+// Render tests of hud/ActingLabel.swift (V1 to V11; V9 to V11 for the preparing label): the plate and its label drawn off screen at
 // scale 2, with the clock set by the test. The five zones are five equal parts of the text's
 // width, and a zone's brightness is the largest channel value of any pixel in it.
 import AppKit
@@ -17,10 +17,12 @@ private final class Clock { var value = 0.0 }
 ///
 /// @param animates - False for the static form (the setting off, or Reduce motion).
 /// @param increaseContrast - True for the Increase contrast form.
+/// @param preparing - True for the preparing label ("Claude preparing"), false for the acting label.
 /// @returns The label and the clock that drives it.
-private func makeLabel(animates: Bool = true, increaseContrast: Bool = false) -> (label: ActingLabel, clock: Clock) {
+private func makeLabel(animates: Bool = true, increaseContrast: Bool = false, preparing: Bool = false) -> (label: ActingLabel, clock: Clock) {
     let clock = Clock()
-    let label = ActingLabel(frame: NSRect(x: 0, y: 0, width: ActingLabel.plateWidth, height: controlHeight))
+    let label = preparing ? ActingLabel.preparing() : ActingLabel.acting()
+    label.frame = NSRect(x: 0, y: 0, width: label.plateWidth, height: controlHeight)
     label.animates = animates
     label.increaseContrast = increaseContrast
     label.now = { clock.value }
@@ -34,15 +36,22 @@ private func draw(_ made: (label: ActingLabel, clock: Clock), at moment: Double)
     return PixelGrid.drawing(of: made.label, scale: scale)
 }
 
+/// Width of the acting label's words with all their dots, in points.
+private let actingTextWidth = ActingLabel.acting().textWidth
+
 /// Columns of one of the five zones of the text, 1 to 5.
-private func zone(_ number: Int) -> Range<Int> {
+///
+/// @param textWidth - Width of the label's words with all their dots, in points: the acting label's unless given.
+private func zone(_ number: Int, textWidth: Double = actingTextWidth) -> Range<Int> {
     let first = TrailingSlot.plateInset * Double(scale)
-    let width = ActingLabel.textWidth * Double(scale)
+    let width = textWidth * Double(scale)
     return Int(first + width * Double(number - 1) / 5)..<Int(first + width * Double(number) / 5)
 }
 
 /// Brightness of each of the five zones.
-private func zones(_ grid: PixelGrid) -> [Int] { (1...5).map { grid.brightness(columns: zone($0)) } }
+private func zones(_ grid: PixelGrid, textWidth: Double = actingTextWidth) -> [Int] {
+    (1...5).map { grid.brightness(columns: zone($0, textWidth: textWidth)) }
+}
 
 /// V1 to V8: what the acting label draws.
 func actingLabelRenderTests(_ report: TestReport) {
@@ -122,7 +131,7 @@ func actingLabelRenderTests(_ report: TestReport) {
         let grid = draw(label, at: 1.7)
         // Assert
         guard let grid else { return expect.isTrue(false, found: "no drawing", expected: "a bitmap of the label") }
-        expect.near(Double(ActingLabel.plateWidth), 145, within: 2, "plate width in points")
+        expect.near(Double(label.label.plateWidth), 145, within: 2, "plate width in points")
         expect.equal(grid.height, 72, "height of the drawing in pixels (36 pt)")
         let fourPointsIn = grid.pixel(4 * scale, grid.height / 2)
         expect.equal([fourPointsIn.red, fourPointsIn.green, fourPointsIn.blue, fourPointsIn.alpha], [25, 31, 47, 255], "pixel 4 pt in at half height")
@@ -188,5 +197,70 @@ func actingLabelRenderTests(_ report: TestReport) {
         expect.isTrue(brightest <= 180, found: "brightest zone the moment it showed again: \(brightest)", expected: "180 or less")
         expect.equal(grid.inkedColumns(above: inkLevel)?.last ?? -1, newlyShown.inkedColumns(above: inkLevel)?.last ?? -2,
                      "last inked column (as wide as a newly shown label's, without dots)")
+    }
+
+    // Value: protects=between two stretches of a walkthrough the bar reads "Claude preparing" on the acting label's
+    //   own dark plate, in its resting colour, still with three dots when motion is off, and VoiceOver names it;
+    //   fails_when=the preparing label draws other words, another plate or letter colour, no dots at rest, or is read
+    //   as the acting label;
+    //   no_claim=where the HUD puts it and when it shows (W29 to W31, R7); one label drawn off screen on a test clock
+    report.test("V9", "the preparing label reads Claude preparing on the acting label's dark plate, with three dots when it stands still") { expect in
+        // Arrange
+        let preparing = makeLabel(animates: false, preparing: true)
+        let textWidth = preparing.label.textWidth
+        // Act
+        let grid = draw(preparing, at: 1.7)
+        // Assert
+        guard let grid else { return expect.isTrue(false, found: "no drawing", expected: "a bitmap of the preparing label") }
+        expect.equal(preparing.label.words, "Claude preparing", "the label's words")
+        expect.equal(preparing.label.accessibilityLabel() ?? "", "状態：Claude が次の操作を準備中", "what VoiceOver reads")
+        expect.equal(preparing.label.drawn?.dots ?? -1, 3, "dots drawn while it stands still")
+        let fourPointsIn = grid.pixel(4 * scale, grid.height / 2)
+        expect.equal([fourPointsIn.red, fourPointsIn.green, fourPointsIn.blue, fourPointsIn.alpha], [25, 31, 47, 255], "pixel 4 pt in at half height")
+        let brightest = zones(grid, textWidth: textWidth).max() ?? 0
+        expect.isTrue((150...180).contains(brightest), found: "brightest zone of the still preparing label: \(brightest)",
+                      expected: "150 to 180 (the resting colour 150, 159, 180, nothing lit)")
+    }
+
+    // Value: protects=the preparing plate fits in the end of any bar wide enough for the acting label, so it never
+    //   lies over the divider or the buttons;
+    //   fails_when=the preparing words grow past the slot of 241 pt;
+    //   no_claim=the width with another system font than this Mac's
+    report.test("V10", "the preparing plate fits in the end of a bar wide enough for the acting label") { expect in
+        // Arrange
+        let preparing = ActingLabel.preparing(), acting = ActingLabel.acting()
+        // Act
+        let slot = TrailingSlot.width(plateWidth: Double(acting.plateWidth), labelFits: true)
+        // Assert
+        expect.near(Double(preparing.plateWidth), 142, within: 2, "preparing plate width in points")
+        expect.near(slot, 241, within: 2, "slot width on a bar with room for the acting label")
+        expect.isTrue(Double(preparing.plateWidth) <= slot, found: "preparing plate \(preparing.plateWidth) pt in a slot of \(slot) pt",
+                      expected: "the plate no wider than the slot")
+    }
+
+    // Written by the coverage audit of /gstack-ship.
+    // Value: protects=the preparing plate is drawn with the words Claude preparing and the acting plate with Claude
+    //   using Mac, so the plate that says preparing never shows the acting words;
+    //   fails_when=draw() takes its words from ActingTiming.words instead of the label's own, so the preparing plate
+    //   draws the acting label's text (its ink ends as far right as the acting label's);
+    //   why_new=V9 reads the words property and the plate's pixels, W33 the dots, R7 the plate's colour: a plate that
+    //   draws the wrong words passes all of them;
+    //   seam=none;
+    //   no_claim=which letters are drawn, only where the ink ends; another system font moves the columns by a pixel or two
+    report.test("V11", "the preparing plate shows Claude preparing: its text ends before the acting label's text does") { expect in
+        // Arrange: both labels in the form that stands still, so each draws its words with all three dots
+        let preparing = makeLabel(animates: false, preparing: true)
+        let acting = makeLabel(animates: false)
+        // Act
+        let preparingGrid = draw(preparing, at: 1.7)
+        let actingGrid = draw(acting, at: 1.7)
+        // Assert
+        guard let preparingGrid, let actingGrid else { return expect.isTrue(false, found: "no drawing", expected: "bitmaps of both labels") }
+        let preparingEnd = preparingGrid.inkedColumns(above: inkLevel)?.last ?? -1
+        let actingEnd = actingGrid.inkedColumns(above: inkLevel)?.last ?? -1
+        expect.near(Double(preparingEnd), 259, within: 3, "last inked column of the preparing plate, in pixels at scale 2")
+        expect.near(Double(actingEnd), 265, within: 3, "last inked column of the acting plate, in pixels at scale 2")
+        expect.isTrue(preparingEnd + 4 <= actingEnd, found: "preparing ends at \(preparingEnd), acting at \(actingEnd)",
+                      expected: "the preparing text ends 4 pixels or more before the acting text")
     }
 }

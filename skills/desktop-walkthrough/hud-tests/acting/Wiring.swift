@@ -1,5 +1,6 @@
 // The W assertions of the acting check: wiring, layout and timing of the acting UI, read from the HUD's
-// own objects along one timeline (phases A to H of the Testing Plan). No capture and no permission.
+// own objects along one timeline (phases A to H of the Testing Plan; phase I, preparing, is in
+// Preparing.swift). No capture and no permission.
 // The check holds the HUD's clock and its voice: every amount of time below is a step of that
 // clock, taken by the HUD's own fast timer and drawn by the view's own draw path.
 import AppKit
@@ -57,6 +58,7 @@ final class ActingCheck {
         phaseBarSize()
         let notChecked = phasePixels()
         phaseGivingBack()
+        phasePreparing()
         return notChecked
     }
 
@@ -73,7 +75,7 @@ final class ActingCheck {
     /// Width of the plate, in points: 145 with the type of this check's first Mac (U10 and V6 hold
     /// that number). The system's type differs a little between macOS versions, so the layout's
     /// other numbers are stated from the plate's width: on that Mac 241, 540 and 734.
-    let plate = ActingLabel.plateWidth
+    var plate: CGFloat { hud.actingLabel.plateWidth }
     /// The slot while the label fits: the plate, 8 pt, and the stop button's 88 pt.
     var fullSlot: CGFloat { plate + 8 + 88 }
     /// The narrowest bar the label fits on: the bar's fixed 293 pt, the slot, and 200 pt of status line.

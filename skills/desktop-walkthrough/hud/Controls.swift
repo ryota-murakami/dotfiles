@@ -708,20 +708,6 @@ func frameResizeCursor(for edges: EdgeResizeHandle.Edges) -> NSCursor {
     return NSCursor.frameResize(position: position, directions: .all)
 }
 
-/// What the session is doing, as the bar shows it at its trailing end.
-enum Activity: String {
-    /// The walkthrough itself is acting (narrating, clicking, typing, selecting): the stop button shows.
-    case performing
-    /// The user pressed stop.
-    case stopped
-    /// The turn has ended, or the agent waits for the user or for something it started.
-    case waiting
-    /// The agent is changing this skill (the HUD, `dw`, the hooks, the documents).
-    case skill
-    /// The agent is working on something else (reading, checking, preparing).
-    case other
-}
-
 /// A label, not a button: the state of the session, shown where the stop button sits while there is
 /// nothing on screen to stop.
 ///
@@ -772,7 +758,8 @@ final class StateBadge: NSView {
         let look: (label: String, symbol: String, tint: NSColor)
         switch activity {
         case .skill: look = ("スキル更新中", "hammer.fill", .systemPurple)
-        case .other: look = ("その他作業中", "gearshape.fill", .secondaryLabelColor)
+        // Preparing shows here only when its plate has no room (a narrow bar, the notch): it is other work
+        case .other, .preparing: look = ("その他作業中", "gearshape.fill", .secondaryLabelColor)
         default: look = ("待機中", "pause.circle.fill", .secondaryLabelColor)
         }
         icon.image = NSImage(systemSymbolName: look.symbol, accessibilityDescription: nil)?

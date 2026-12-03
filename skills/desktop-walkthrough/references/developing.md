@@ -72,7 +72,7 @@ Everything the three parts say to each other goes through small files in the sta
 
 ## Checks for the acting UI
 
-The screen border and the acting label (`Claude using Mac`) show only while a walkthrough acts. Two scripts check them without one.
+The screen border and the acting label (`Claude using Mac`) show only while a walkthrough acts, and the preparing label (`Claude preparing`) only between two of its stretches. Two scripts check them without one.
 
 | Command | Checks | Needs | Takes |
 | --- | --- | --- | --- |

@@ -61,6 +61,10 @@ _Avoid_: frame, green line
 The words on the Status bar, beside the stop button, that say the agent is operating the Mac.
 _Avoid_: spinner, shimmer (that is how it is drawn)
 
+**Preparing label**:
+The Acting label's plate with the words `Claude preparing`, between two stretches of a walkthrough: the agent prepares its next step, and the Mac is the user's (no border, no stop button).
+_Avoid_: spinner, loading
+
 ### Inside the Mirror
 
 **Transcript**:

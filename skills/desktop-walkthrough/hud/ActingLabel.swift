@@ -1,27 +1,30 @@
 // The acting label of the Status bar: "Claude using Mac" with dots and a band of light, on a dark
-// plate left of the stop button while the agent has the Mac. This file uses only AppKit and the
+// plate left of the stop button while the agent has the Mac; and the preparing label, the same plate
+// reading "Claude preparing" while the agent prepares the next stretch of a walkthrough. This file uses only AppKit and the
 // plain functions of ActingRules.swift, so scripts/hud-unit draws it off screen without the rest of
 // the HUD (hud-tests/unit/ActingLabelRenderTests.swift).
 import AppKit
 
-/// The plate and its label: who has the Mac, said in words beside the control that takes it back.
+/// The plate and its label: who has the Mac, said in words beside the control that takes it back;
+/// or, with other words, that the agent prepares its next stretch while the Mac is the user's.
 ///
 /// Why it exists: a thin line around the screen alone did not read as "Claude is operating" at a
 /// glance. The plate carries the label's contrast itself, because the bar behind it is translucent
 /// (over a white page its background is mid-grey, and the label's resting colour would be 2.2:1).
-/// Built by {@link HUD.buildStatusBar}; {@link HUD.applyActivity} shows and hides it on every
-/// refresh tick, and {@link HUD.updateActingLabel} asks it for the next frame on the fast timer.
-/// The HUD hands it what it needs to know (whether it animates, "Increase contrast"); it reads no
-/// setting itself.
+/// The HUD has two: {@link ActingLabel.acting} while the agent has the Mac, and
+/// {@link ActingLabel.preparing} between two stretches of a walkthrough, so a ⚙ その他作業中 badge
+/// does not read as "Claude stopped". Built by {@link HUD.buildStatusBar}; {@link HUD.applyActivity}
+/// shows and hides them on every refresh tick, and {@link HUD.updateActingLabel} asks them for the
+/// next frame on the fast timer. The HUD hands them what they need to know (whether they animate,
+/// "Increase contrast"); they read no setting themselves.
 ///
 /// @example
 /// ```swift
-/// let label = ActingLabel(frame: NSRect(x: 0, y: 0, width: ActingLabel.plateWidth, height: 36))
+/// let label = ActingLabel.acting()
+/// label.frame = NSRect(x: 0, y: 0, width: label.plateWidth, height: 36)
 /// label.animates = ActingTiming.animates(settingOn: true, reduceMotion: false)
 /// ```
 final class ActingLabel: NSView {
-    /// What assistive tools read: the same form as the state badge's name ("状態：待機中").
-    static let spokenName = "状態：Claude が Mac を操作中"
     /// The label's type: the state badge's, at every bar height, so the status line stays the larger text.
     static let font = NSFont.systemFont(ofSize: CGFloat(TrailingSlot.typeSize), weight: .semibold)
     /// Opacity of the white rim around the plate: the strength of the bar's own outline, or the
@@ -29,11 +32,32 @@ final class ActingLabel: NSView {
     /// without a rim the plate's shape is gone; the reference's pill has one too.
     static let rim: (plain: CGFloat, increaseContrast: CGFloat) = (0.14, 0.6)
 
+    /// The label of the acting state: "Claude using Mac", read as "状態：Claude が Mac を操作中".
+    static func acting() -> ActingLabel {
+        ActingLabel(words: ActingTiming.words, spokenName: "状態：Claude が Mac を操作中")
+    }
+
+    /// The label of the preparing state: "Claude preparing", read as "状態：Claude が次の操作を準備中".
+    static func preparing() -> ActingLabel {
+        ActingLabel(words: ActingTiming.preparingWords, spokenName: "状態：Claude が次の操作を準備中")
+    }
+
+    /// The words the label draws; its dots follow them without a space.
+    let words: String
+    /// What assistive tools read: the same form as the state badge's name ("状態：待機中").
+    let spokenName: String
+
     /// Where the label's characters are: the width of the words with all their dots, and each
-    /// character's horizontal centre as a fraction of that width. Worked out once: the type and
-    /// the words never change.
-    private static let layout: (width: Double, centres: [Double]) = {
-        let text = ActingTiming.words + String(repeating: ".", count: ActingTiming.dotLimit)
+    /// character's horizontal centre as a fraction of that width. Worked out once per label: the
+    /// type and the words never change.
+    private let layout: (width: Double, centres: [Double])
+
+    /// Measure a text in the label's type.
+    ///
+    /// @param words - The label's words; the most dots are added to them.
+    /// @returns The width of the words with all their dots, and each character's centre as a fraction of it.
+    private static func measure(_ words: String) -> (width: Double, centres: [Double]) {
+        let text = words + String(repeating: ".", count: ActingTiming.dotLimit)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
         let width = CTLineGetTypographicBounds(line, nil, nil, nil)
         let count = (text as NSString).length
@@ -41,13 +65,13 @@ final class ActingLabel: NSView {
         let offsets = (0...count).map { Double(CTLineGetOffsetForStringIndex(line, $0, nil)) }
         let centres = (0..<count).map { (offsets[$0] + offsets[$0 + 1]) / 2 / width }
         return (width, centres)
-    }()
+    }
 
     /// Width of the words with all their dots, in points. The label always has this width, so the
     /// words do not move as dots come and go.
-    static var textWidth: Double { layout.width }
+    var textWidth: Double { layout.width }
     /// Width of the plate, in points: the text and the plate's room on both sides.
-    static var plateWidth: CGFloat { CGFloat(TrailingSlot.plateWidth(textWidth: layout.width)) }
+    var plateWidth: CGFloat { CGFloat(TrailingSlot.plateWidth(textWidth: layout.width)) }
 
     /// False while the label stands still: three dots, the resting colour, no redraw on the timer
     /// (the setting `bar.shimmer` is off, or "Reduce motion" is on).
@@ -64,8 +88,16 @@ final class ActingLabel: NSView {
     /// the acting check reads here what the live view drew (hud-tests/acting).
     private(set) var drawn: (dots: Int, centre: Double?, at: TimeInterval)?
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    /// A label with its words and what assistive tools read; {@link ActingLabel.acting} and
+    /// {@link ActingLabel.preparing} give the HUD's two.
+    ///
+    /// @param words - The words to draw, without dots.
+    /// @param spokenName - What VoiceOver reads for the label.
+    init(words: String, spokenName: String) {
+        self.words = words
+        self.spokenName = spokenName
+        layout = Self.measure(words)
+        super.init(frame: .zero)
         wantsLayer = true
         // Drawn again whenever its size changes: a label that stands still asks for no frame of its
         // own, and a layer left as it was is stretched to the bar's new height
@@ -132,11 +164,11 @@ final class ActingLabel: NSView {
         // The words and their dots, each character in its own colour
         let resting = ActingTiming.restingColour(increaseContrast: increaseContrast)
         let lit = ActingTiming.litColour
-        let string = ActingTiming.words + String(repeating: ".", count: dots)
+        let string = words + String(repeating: ".", count: dots)
         let text = NSMutableAttributedString(string: string, attributes: [.font: Self.font])
         for index in 0..<(string as NSString).length {
             // How lit this character is: by where its centre lies under the band
-            let light = centre == nil ? 0 : ActingTiming.light(at: Self.layout.centres[index], elapsed: moment)
+            let light = centre == nil ? 0 : ActingTiming.light(at: layout.centres[index], elapsed: moment)
             let colour = Self.color(Self.mix(resting.red, lit.red, light), Self.mix(resting.green, lit.green, light),
                                     Self.mix(resting.blue, lit.blue, light))
             text.addAttribute(.foregroundColor, value: colour, range: NSRange(location: index, length: 1))
@@ -158,5 +190,5 @@ final class ActingLabel: NSView {
     // Drawn by hand, so it says what it is. No notification per dot or per frame
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
-    override func accessibilityLabel() -> String? { Self.spokenName }
+    override func accessibilityLabel() -> String? { spokenName }
 }

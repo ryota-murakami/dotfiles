@@ -5,7 +5,9 @@
 //   Beside the display notch the text leaves the notch's span empty.
 //   Always-visible controls: mirror on/off, settings, and a one-click stop at the trailing end.
 // - Screen border and acting label: while the agent has the Mac, a glowing blue border around every
-//   screen and "Claude using Mac" beside the stop button; a state badge in their place otherwise.
+//   screen and "Claude using Mac" beside the stop button; "Claude preparing" on the same plate,
+//   without the border and the button, between two stretches of a walkthrough; a state badge in
+//   their place otherwise.
 // - Mirror: the conversation of the agent session with a message box; close button in its header,
 //   drag the header to move, any edge to resize.
 // - Settings: one registry (Settings.swift) shown as a card above the bar (SettingsCard.swift).
@@ -194,7 +196,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// Shown in the stop button's place while the walkthrough is not acting (see {@link Activity}).
     let stateBadge = StateBadge()
     /// "Claude using Mac" on its plate, left of the stop button while the agent has the Mac (see ActingLabel.swift).
-    let actingLabel = ActingLabel(frame: .zero)
+    let actingLabel = ActingLabel.acting()
+    /// "Claude preparing" on the same plate, at the acting plate's left edge, while the agent prepares
+    /// the next stretch of a walkthrough and the Mac is the user's (see {@link Activity.preparing}).
+    let preparingLabel = ActingLabel.preparing()
     /// The trailing end of the bar: the plate with the stop button, or the state badge. It has one
     /// width in every state, so nothing left of it moves when the state changes (see {@link TrailingSlot}).
     let trailingSlot = NSLayoutGuide()
@@ -232,7 +237,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         NSAccessibility.post(element: self.panel, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
-    /// When the walkthrough was last seen acting: the state holds for a moment after that (see currentActivity).
+    /// When the walkthrough was last seen acting, since the last wait or stop: the state holds for a
+    /// moment after that, and other work after the hold is preparing (see {@link ActivityRule.step}).
     var lastPerformingAt: Date?
     /// The input the user gave last, until the agent has reacted to it (see Pending.swift).
     var pendingInput: PendingInput?
