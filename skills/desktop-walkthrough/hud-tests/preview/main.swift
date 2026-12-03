@@ -107,8 +107,12 @@ Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
               expected: "page 1 of the fixture in the explainer's panel")
     s4.equal([hud.stopHotKey.isEnabled, hud.toggleHotKey.isEnabled, hud.toggleChord.isEnabled, hud.copyHotKey.isEnabled], [false, false, false, false],
              "system-wide shortcuts registered (stop, hide key, hide chord, copy)")
-    s4.isTrue(abs(hud.codePreviews.clock() - ProcessInfo.processInfo.systemUptime) < 0.05, found: "the previews' clock reads \(hud.codePreviews.clock())",
-              expected: "the system's uptime in seconds, \(ProcessInfo.processInfo.systemUptime)")
+    // The clock is read between two readings of the uptime, so a process that is held up between them fails nothing
+    let uptimeBefore = ProcessInfo.processInfo.systemUptime
+    let previewsClock = hud.codePreviews.clock()
+    let uptimeAfter = ProcessInfo.processInfo.systemUptime
+    s4.isTrue(uptimeBefore <= previewsClock && previewsClock <= uptimeAfter, found: "the previews' clock reads \(previewsClock)",
+              expected: "the system's uptime in seconds, between \(uptimeBefore) and \(uptimeAfter)")
     s4.equal(hud.codePreviews.pointer(), NSEvent.mouseLocation, "where the previews read the pointer")
     s4.equal(hud.codePreviews.hearsClicks, true, "the previews hear a mouse-down in any app")
     guard drawn, paged else {
