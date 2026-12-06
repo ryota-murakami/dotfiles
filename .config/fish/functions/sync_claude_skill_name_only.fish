@@ -14,18 +14,18 @@
 #
 # NOTES:
 #   This is a fish wrapper for the tested sync.py shipped with the
-#   claude-skill-name-only skill in this repository.
+#   claude-skill-name-only skill in laststance/skills.
 #
 # RELATED:
-#   - skills/claude-skill-name-only/scripts/sync.py
+#   - https://github.com/laststance/skills/tree/main/skills/claude-skill-name-only
 #
 # =============================================================================
 function sync_claude_skill_name_only --description "Sync Claude Code skills/commands with name-only skillOverrides"
-    set -l sync_script "$HOME/dotfiles/skills/claude-skill-name-only/scripts/sync.py"
+    set -l sync_script "$HOME/.claude/skills/claude-skill-name-only/scripts/sync.py"
 
-    # Fall back to the installed skill when the dotfiles checkout is unavailable.
+    # Fall back to the local laststance/skills checkout when not installed under ~/.claude.
     if not test -f $sync_script
-        set sync_script "$HOME/.claude/skills/claude-skill-name-only/scripts/sync.py"
+        set sync_script "$HOME/laststance/skills/skills/claude-skill-name-only/scripts/sync.py"
     end
 
     if not test -f $sync_script
