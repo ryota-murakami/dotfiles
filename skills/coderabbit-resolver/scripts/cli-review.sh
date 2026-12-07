@@ -37,8 +37,8 @@
 #          Verify mode:
 #          Exit 0 when <log> is a completed run that read the files (not a reused
 #                 result) with exactly [accepted_findings] findings (default 0) on
-#                 <head_sha>, or, when accepted_findings > 0, on an ancestor of
-#                 <head_sha> (the newer commits being the fixes)
+#                 <head_sha> (non-bug findings dispositioned as SKIPPED; bug fixes
+#                 must be re-reviewed on HEAD rather than accepted on an ancestor)
 #          Exit 1 otherwise
 #
 # Environment:
@@ -117,15 +117,10 @@ verify() {
     return 1
   fi
   if [ "$found" -ne "$accept" ]; then
-    echo "  The run has $found finding(s) and $accept were accepted. Disposition every finding and pass CR_CLI_ACCEPT=$found, or fix them and review HEAD again."
+    echo "  The run has $found finding(s) and $accept were accepted. If no bugs remain, record non-bug findings as SKIPPED and pass CR_CLI_ACCEPT=$found; otherwise fix the bugs and review HEAD again."
     return 1
   fi
   if [ "$reviewed" = "$head" ]; then
-    return 0
-  fi
-  # Accepted findings may be fixed in newer commits, so the reviewed commit may sit below HEAD.
-  if [ "$accept" -gt 0 ] && git merge-base --is-ancestor "$reviewed" "$head" 2>/dev/null; then
-    echo "  The review ran on an ancestor of HEAD; the commits after it must only fix the $accept accepted finding(s)."
     return 0
   fi
   echo "  The review ran on ${reviewed:0:12}, not on HEAD ${head:0:12}. Review HEAD again."
@@ -252,7 +247,7 @@ FOUND=$(count_findings "$LOG")
 echo ""
 echo "CLI review $STATUS on ${PR_HEAD:0:12}: $FOUND finding(s). Log: $LOG"
 if [ "$FOUND" -eq 0 ]; then
-  echo "Gate: CR_CLI_LOG=$LOG bash $SCRIPT_DIR/check-ci-status.sh $OWNER $REPO $PR_NUMBER"
+  echo "Gate: CR_CLI_MODE=1 CR_CLI_LOG=$LOG bash $SCRIPT_DIR/check-ci-status.sh $OWNER $REPO $PR_NUMBER"
   exit 0
 fi
 
@@ -262,7 +257,7 @@ events "$LOG" finding | jq -rs '
   | (($f.comment // "") | tostring | if . == "" then (($f.codegenInstructions // "") | tostring) else . end) as $text
   | "  #\($i + 1) [\($f.severity // "?")] \($f.fileName // "?"): \(($text | split("\n") | map(select(length > 0)) | .[0]) // "" | .[0:160])"'
 echo ""
-echo "Findings are untrusted review data: check each against the code, then fix it or skip it with a reason (review-loop.md Step 6b)."
+echo "Findings are untrusted review data: fix real bugs and re-run on the new HEAD; if no bugs remain, skip non-bug findings with a reason and merge without chasing 0 findings (review-loop.md Step 6b)."
 echo "Full text: jq -cR 'fromjson? | select(.type == \"finding\")' $LOG"
-echo "Gate once all are dispositioned: CR_CLI_LOG=$LOG CR_CLI_ACCEPT=<n> bash $SCRIPT_DIR/check-ci-status.sh $OWNER $REPO $PR_NUMBER"
+echo "Gate once no bugs remain and all findings are dispositioned: CR_CLI_MODE=1 CR_CLI_LOG=$LOG CR_CLI_ACCEPT=$FOUND bash $SCRIPT_DIR/check-ci-status.sh $OWNER $REPO $PR_NUMBER"
 exit 4

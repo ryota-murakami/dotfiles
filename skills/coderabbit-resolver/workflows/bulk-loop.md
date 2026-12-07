@@ -53,7 +53,7 @@ Run the **full** `review-loop.md` workflow for this PR (CLI mode if `CLI_MODE=1`
 - Running validation
 - Committing and pushing fixes
 - Resolving threads
-- **Fixing CI failures** (Step 6c — even if unrelated to PR)
+- **Fixing CI failures** (Step 6e — even if unrelated to PR)
 - Waiting for CI + re-review
 - Merging on success
 
@@ -96,14 +96,15 @@ If `gh pr checkout` fails (merge conflicts, deleted branch, etc.):
 - Continue to next PR
 
 ### CI Fix Limit
-Max CI fix attempts per PR: **3** (inherited from review-loop.md Step 6c).
+Max CI fix attempts per PR: **3** (inherited from review-loop.md Step 6e).
 After 3 failed attempts, skip the PR.
 
 ### CodeRabbit Rate Limit or No Review on HEAD
-If `check-ci-status.sh` exits 3 because CodeRabbit was rate limited or left no review on HEAD:
-- Follow review-loop.md Step 6b: review the PR with the CodeRabbit CLI (`cli-review.sh`) and pass the gate with `CR_CLI_LOG`. Record the PR as `MERGED (CLI review)`.
+If `check-ci-status.sh` exits 3 because CodeRabbit hit its rate limit and commented a cooldown time (or left no review on HEAD):
+- Follow review-loop.md Step 6b: switch this PR to the CodeRabbit CLI (`cli-review.sh`), fix **bugs only**, and merge as soon as a CLI pass on HEAD detects **no bugs** (do **not** repeat until 0 findings; record non-bug findings as `SKIPPED` and pass `CR_CLI_MODE=1 CR_CLI_LOG=<log> CR_CLI_ACCEPT=<n>` to the gate). Record the PR as `MERGED (CLI review)`.
+- If real bugs are still detected on the 3rd CLI pass, do not merge unverified fixes; record the PR as `SKIPPED (CodeRabbit CLI bugs remained after 3 passes)`.
 - The PR-side limit counts per developer across all repositories, so the next PRs are likely to be rate limited too. Expect the CLI path for them until the window resets. Run CLI reviews one at a time, since they count toward the CLI's own hourly limit.
-- Use `wait-for-ratelimit.sh` only when the CLI cannot run (`cli-review.sh` exit 5 or 6) **and this is not CLI mode**. It waits and triggers `@coderabbitai full review`. Max 3 wait retries per PR; after that, record the PR as `SKIPPED (CodeRabbit rate limit)`.
+- Use `wait-for-ratelimit.sh` only when the CLI itself cannot run (`cli-review.sh` exit 5 or 6) **and this is not explicit `cli` mode**. It waits and triggers `@coderabbitai full review`. Max 3 wait retries per PR; after that, record the PR as `SKIPPED (CodeRabbit rate limit)`.
 - **CLI mode:** never run `wait-for-ratelimit.sh`. Exit 5 → `SKIPPED (CodeRabbit CLI not available)`. Exit 6 after 3 waits → `SKIPPED (CodeRabbit CLI rate limit)`.
 
 ### Stacked PRs

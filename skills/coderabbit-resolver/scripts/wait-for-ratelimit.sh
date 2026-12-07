@@ -90,12 +90,13 @@ if [ "$STATUS_RATE_LIMITED" -eq 0 ] && echo "$LATEST_COMMENT" | grep -qE '<!-- w
   exit 1
 fi
 
-# Match rate limit patterns (case-insensitive)
+# Match rate limit / cooldown patterns (case-insensitive, POSIX ERE)
 # Common CodeRabbit rate limit messages:
 #   "rate limit" / "rate-limited" / "rate limited"
+#   "wait X minutes before requesting another review"
 #   "try again in X minutes" / "available in approximately X minutes"
-#   "will be available in X min"
-if [ "$STATUS_RATE_LIMITED" -eq 0 ] && ! echo "$LATEST_COMMENT" | grep -qiE 'rate.?limit'; then
+RATE_LIMIT_COMMENT_RE='rate.?limit|wait .*before requesting another review|try again in [0-9]+ ?(second|sec|minute|min|hour|hr)|available in (approximately )?[0-9]+ ?(second|sec|minute|min|hour|hr)|cooldown.*(minute|min|second|sec|hour|hr|review)'
+if [ "$STATUS_RATE_LIMITED" -eq 0 ] && ! echo "$LATEST_COMMENT" | grep -qiE "$RATE_LIMIT_COMMENT_RE"; then
   echo "  No rate limit detected in latest CodeRabbit comment."
   exit 1
 fi

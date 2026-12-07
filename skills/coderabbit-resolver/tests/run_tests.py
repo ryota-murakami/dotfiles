@@ -141,7 +141,7 @@ run("verify: 2 findings, 2 accepted", V + [F2, HEAD, "2"], 0)
 run("verify: error event", V + [ERR, HEAD], 1, contains=["not a completed review"])
 run("verify: no resolver_meta", V + [NOMETA, HEAD], 1, contains=["no resolver_meta"])
 run("verify: reviewed another commit", V + [MISMATCH, HEAD], 1, contains=["Review HEAD again"])
-run("verify: accepted finding fixed in a newer commit", V + [ANCESTOR, HEAD, "1"], 0, contains=["ancestor of HEAD"])
+run("verify: ancestor review is refused even with accepted findings", V + [ANCESTOR, HEAD, "1"], 1, contains=["Review HEAD again"])
 run("verify: ancestor review with its finding unaccepted", V + [ANCESTOR, HEAD, "0"], 1)
 run("verify: accepted finding on a non-ancestor", V + [NOT_ANCESTOR, HEAD, "1"], 1, contains=["Review HEAD again"])
 run("verify: failed status", V + [FAILED, HEAD], 1, contains=["status=review_failed"])
@@ -166,7 +166,7 @@ run("review: checkout is not the PR head", [CR, "o", "r", "1"], 1, env={**FAKE, 
 run("review: no arguments", [CR], 1)
 
 # review mode: outcomes
-run("review: 0 findings", [CR, "o", "r", "1"], 0, env={**FAKE, "FAKE_MODE": "zero"}, contains=["0 finding(s)", "Gate: CR_CLI_LOG="])
+run("review: 0 findings", [CR, "o", "r", "1"], 0, env={**FAKE, "FAKE_MODE": "zero"}, contains=["0 finding(s)", "Gate: CR_CLI_MODE=1 CR_CLI_LOG="])
 log = newest_log()
 with open(log) as f:
     first = json.loads(f.readline())
@@ -178,7 +178,7 @@ check("review: CLI ran with --agent --committed --base-commit <merge base> --fre
       f"review --agent --committed --base-commit {HEAD} --fresh" in stderr, stderr)
 run("verify: the 0-finding log it wrote", V + [log, HEAD], 0)
 run("review: 2 findings", [CR, "o", "r", "1"], 4, env={**FAKE, "FAKE_MODE": "findings"},
-    contains=["#1 [major] src/a.ts: Guard against null.", "#2 [minor] src/b.ts: Rename x to count", "CR_CLI_ACCEPT=<n>"])
+    contains=["#1 [major] src/a.ts: Guard against null.", "#2 [minor] src/b.ts: Rename x to count", "CR_CLI_MODE=1 CR_CLI_LOG=", "CR_CLI_ACCEPT=2"])
 run("verify: the 2-finding log with both accepted", V + [newest_log(), HEAD, "2"], 0)
 run("review: CLI rate limited (error event)", [CR, "o", "r", "1"], 6, env={**FAKE, "FAKE_MODE": "ratelimit"},
     contains=["Rate limit exceeded", "rate limited as well"])
@@ -207,6 +207,15 @@ run("gate: real review on HEAD ignores the CLI log", C, 0,
     contains=["real review ran", "left 1 review(s)", "All checks passed."])
 run("gate: rate-limit notice comment, no CLI log", C, 3, env={"FAKE_CR_DESC": "Review completed"}, contains=["rate-limit notice"])
 run("gate: rate-limit notice comment, clean CLI log", C, 0, env={"FAKE_CR_DESC": "Review completed", "CR_CLI_LOG": OK0})
+run("gate: cooldown comment without literal rate-limit text switches to CLI", C, 3,
+    env={"FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": "Please wait **14 minutes and 22 seconds** before requesting another review."},
+    contains=["rate-limit notice", "review HEAD with cli-review.sh"])
+run("gate: cooldown try-again comment without literal rate-limit text switches to CLI", C, 3,
+    env={"FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": "Too many requests; try again in 20 minutes."},
+    contains=["rate-limit notice", "review HEAD with cli-review.sh"])
+run("gate: walkthrough mentioning cooldown in body is not flagged as rate limited", C, 0,
+    env={"FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": WALKTHROUGH + "\nNote: cooldown lasts 5 minutes."},
+    contains=["real review ran", "All checks passed."])
 run("gate: CLI log accepted but CI failed", C, 1, env={"CR_CLI_LOG": OK0, "FAKE_BUILD": "fail|FAILURE"},
     contains=["- build: fail (FAILURE)"])
 run("gate: review in progress is not replaced", C, 3, env={"FAKE_CR_DESC": "Review in progress", "CR_CLI_LOG": OK0}, contains=["review not finished"])
@@ -265,19 +274,13 @@ run("gate: a commit status and a check run are judged together", C, 3,
     env={"FAKE_CR_DESC": "Review completed", "FAKE_CR_RUN_TITLE": "Review rate limited", "FAKE_COMMENT": WALKTHROUGH},
     contains=['"Review completed / Review rate limited" — no real review ran'])
 
-# check-ci-status.sh: a CLI review of an ancestor needs the PR head in the checkout. A second
-# checkout lacks the newer head until the gate fetches pull/1/head from origin.
-CLONE = os.path.join(WORK, "clone")
-subprocess.run(["git", "clone", "-q", "--no-local", REPO, CLONE], check=True, capture_output=True)
+# check-ci-status.sh: bug fixes that advance HEAD must be re-reviewed on HEAD; an ancestor log
+# is refused even when its findings were accepted.
 NEWHEAD = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "fix accepted finding")
-git("update-ref", "refs/pull/1/head", NEWHEAD)
 BELOW_NEWHEAD = fixture("below-newhead-f1.jsonl", [meta(HEAD), finding(1), done(1)])
-run("gate: accepted CLI review on an ancestor fetches the PR head first", C, 0,
-    env={"FAKE_HEAD": NEWHEAD, "CR_CLI_LOG": BELOW_NEWHEAD, "CR_CLI_ACCEPT": "1"}, cwd=CLONE,
-    contains=["ancestor of HEAD", "All checks passed."], absent=["is not in this checkout"])
-run("gate: outside the PR checkout the ancestor review is refused", C, 3,
-    env={"FAKE_HEAD": NEWHEAD, "CR_CLI_LOG": BELOW_NEWHEAD, "CR_CLI_ACCEPT": "1"}, cwd=FIX,
-    contains=["is not in this checkout", "Not merge-ready"])
+run("gate: ancestor CLI review is refused even when findings were accepted", C, 3,
+    env={"FAKE_HEAD": NEWHEAD, "CR_CLI_LOG": BELOW_NEWHEAD, "CR_CLI_ACCEPT": "1"},
+    contains=["Review HEAD again", "Not merge-ready"])
 
 # check-ci-status.sh: which checks let a PR merge. The repo may enforce no checks at all, so the
 # gate itself must stop a PR whose CI did not finish green, not only one that reported a failure.
@@ -327,6 +330,9 @@ run("gate: CLI mode leftover bot review still requires a CLI log", C, 3, env={**
 run("gate: CLI mode leftover bot review, clean CLI log", C, 0,
     env={**REVIEWED, "CR_CLI_MODE": "1", "CR_CLI_LOG": OK0},
     contains=["Accepted: the CLI review covers", "All checks passed."], absent=["left 1 review(s)"])
+run("gate: CLI mode accepts non-bug findings on HEAD without chasing zero", C, 0,
+    env={**REVIEWED, "CR_CLI_MODE": "1", "CR_CLI_LOG": F2, "CR_CLI_ACCEPT": "2"},
+    contains=["Accepted: the CLI review covers", "All checks passed."], absent=["left 1 review(s)"])
 run("gate: CLI mode failed CI still blocks", C, 1,
     env={"CR_CLI_MODE": "1", "FAKE_CHECKS": "build|fail|FAILURE"},
     contains=["- build: fail (FAILURE)"], absent=["CLI mode: a CodeRabbit CLI review"])
@@ -353,6 +359,10 @@ run("wait: neutral rate-limited check run is detected despite a stale walkthroug
 run("wait: Finished check run with a walkthrough is not a rate limit", WR, 1,
     env={**NO_WAIT, "FAKE_CR_DESC": "", "FAKE_CR_RUN_TITLE": "Finished", "FAKE_COMMENT": WALKTHROUGH},
     absent=["POSTED"])
+run("wait: cooldown comment without literal rate-limit text is detected", WR, 0,
+    env={**NO_WAIT, "FAKE_CR_DESC": "", "FAKE_CR_RUN_TITLE": "Finished",
+         "FAKE_COMMENT": "Please wait 14 minutes before requesting another review."},
+    contains=["Rate limit detected!", "Detected wait time: 14 minute(s)", "POSTED: pr comment 1", "full review"])
 
 # ensure-cli-ignore.sh: write `@coderabbitai ignore` into the PR description
 EI = [os.path.join(S, "ensure-cli-ignore.sh"), "o", "r", "1"]

@@ -24,18 +24,18 @@
 #                 rate limited" / "Review in progress"), or as the CodeRabbit
 #                 check run's `output.title` ("Finished", or "Review rate
 #                 limited" on a check run concluded `neutral`). Both are read;
-#              b) the latest CodeRabbit issue comment is not a rate-limit notice;
+#              b) the latest CodeRabbit issue comment is not a rate-limit or
+#                 cooldown notice;
 #              c) a coderabbitai[bot] review exists on HEAD. The status alone
 #                 can read "Review completed" after a run that reviewed nothing
 #                 (switch-time 7886215 and 77b5483: a 5-second run, the real
 #                 review about an hour later), or "Reviews paused" / "Review
 #                 skipped" on a head nobody reviewed, and a later run can
 #                 overwrite it.
-#          - or, in place of (a) to (c) when they show no PR-side review of HEAD:
-#            CR_CLI_LOG holds a CodeRabbit CLI review that
-#            `cli-review.sh --verify` accepts for HEAD. Run the gate from the
-#            PR's checkout: when the review ran on an ancestor of HEAD, --verify
-#            needs HEAD's commits there (the gate fetches pull/<n>/head if missing).
+#          - or, in place of (a) to (c) when they show no PR-side review of HEAD
+#            (or when CR_CLI_MODE=1):
+#            CR_CLI_LOG holds a fresh CodeRabbit CLI review on HEAD that
+#            `cli-review.sh --verify` accepts.
 #          Exit 1 when a check failed or was cancelled (the script lists them),
 #                 CodeRabbit's included. CI is judged before the
 #                 review: fixing it moves HEAD, which needs a new review anyway.
@@ -47,20 +47,21 @@
 #                 walkthrough comment in place, so a stale walkthrough from an
 #                 earlier commit still reads as "a real review ran" (PR #184,
 #                 2026-09-07 — merged an unreviewed diff on GATE_EXIT=0).
-#                 Unless the review is still running, the caller should review
-#                 HEAD with cli-review.sh and rerun with CR_CLI_LOG
+#                 Unless the review is still running, the caller should switch to
+#                 cli-review.sh and rerun with CR_CLI_MODE=1 CR_CLI_LOG
 #                 (review-loop.md Step 6b).
 #                 In CLI mode (`CR_CLI_MODE=1`) exit 3 also means CI is green
 #                 and no accepted CLI log covers HEAD yet.
 #
 # Environment (optional):
 #   CR_CLI_LOG         log written by cli-review.sh (review-loop.md Step 6b); read
-#                      only when the PR-side review did not cover HEAD
-#   CR_CLI_ACCEPT      number of findings in that log dispositioned by hand (default 0)
-#   CR_CLI_MODE        1 = CLI-first (`cli` argument): do not wait for a
-#                      CodeRabbit GitHub check, ignore leftover bot reviews, and
-#                      require CR_CLI_LOG. Used when the PR description has
-#                      `@coderabbitai ignore` so the bot never runs.
+#                      when CR_CLI_MODE=1 or when the PR-side review did not cover HEAD
+#   CR_CLI_ACCEPT      number of non-bug/skipped findings in that HEAD log
+#                      dispositioned by hand (default 0)
+#   CR_CLI_MODE        1 = CLI review owns the gate (`cli` argument, or switched
+#                      to CLI after a rate-limit cooldown comment): do not wait
+#                      for a CodeRabbit GitHub check, ignore leftover bot reviews,
+#                      and require CR_CLI_LOG on HEAD.
 #   CR_CHECK_INTERVAL  seconds between polls (default 10)
 
 set -euo pipefail
@@ -73,6 +74,8 @@ PR_NUMBER="${3:?Usage: $0 <owner> <repo> <pr_number> [max_wait_seconds]}"
 MAX_WAIT="${4:-300}"
 INTERVAL="${CR_CHECK_INTERVAL:-10}"
 ELAPSED=0
+# Rate-limit / cooldown phrases in non-walkthrough CodeRabbit issue comments (POSIX ERE).
+RATE_LIMIT_COMMENT_RE='rate.?limit|wait .*before requesting another review|try again in [0-9]+ ?(second|sec|minute|min|hour|hr)|available in (approximately )?[0-9]+ ?(second|sec|minute|min|hour|hr)|cooldown.*(minute|min|second|sec|hour|hr|review)'
 
 head_sha() { gh pr view "$PR_NUMBER" --repo "$OWNER/$REPO" --json headRefOid -q .headRefOid 2>/dev/null || true; }
 # Number of lines in $1 that match the extended regex $2.
@@ -245,8 +248,8 @@ while [ "$ELAPSED" -lt "$MAX_WAIT" ]; do
       if [ -n "$LATEST_CR_COMMENT" ]; then
         if echo "$LATEST_CR_COMMENT" | grep -qE '<!-- walkthrough_start -->|^## Walkthrough'; then
           echo "  Confirmed: latest CodeRabbit comment contains walkthrough markers — real review ran."
-        elif echo "$LATEST_CR_COMMENT" | grep -qiE 'rate.?limit'; then
-          echo "  Latest CodeRabbit comment is a rate-limit notice — no real review ran."
+        elif echo "$LATEST_CR_COMMENT" | grep -qiE "$RATE_LIMIT_COMMENT_RE"; then
+          echo "  Latest CodeRabbit comment is a rate-limit notice (cooldown) — no real review ran."
           NO_REVIEW="rate limited"
         else
           echo "  Confirmed: latest CodeRabbit comment is not a rate-limit notice."
@@ -283,13 +286,6 @@ while [ "$ELAPSED" -lt "$MAX_WAIT" ]; do
         exit 3
       fi
       echo "  Checking the CodeRabbit CLI review in CR_CLI_LOG instead..."
-      # --verify's ancestor check needs HEAD's commits in this checkout.
-      if ! git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null; then
-        git fetch -q origin "pull/$PR_NUMBER/head" 2>/dev/null || true
-        if ! git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null; then
-          echo "  HEAD ${HEAD_SHA:0:7} is not in this checkout; run the gate from the PR's checkout."
-        fi
-      fi
       if ! bash "$SCRIPT_DIR/cli-review.sh" --verify "$CR_CLI_LOG" "$HEAD_SHA" "${CR_CLI_ACCEPT:-0}"; then
         echo "  That CLI review does not cover HEAD (see above). Not merge-ready."
         exit 3
