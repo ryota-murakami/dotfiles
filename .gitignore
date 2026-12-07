@@ -46,9 +46,6 @@ Gemfile.lock
 
 # Type declarations Claude Code writes beside a plugin it loads from here (linked skill installs)
 skills/*/.claude-plugin/types/
-
-# Turborepo's cache: one for every worktree, kept at the repository's root (skills/desktop-walkthrough)
-/.turbo/
 # Claude Code: this repo commits its .claude folder (the global gitignore leaves .claude out everywhere
 # else); worktrees and local settings stay out
 !.claude/

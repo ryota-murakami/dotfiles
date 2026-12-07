@@ -1,8 +1,0 @@
-{
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "lib": ["es2023", "dom", "dom.iterable"],
-    "types": ["node"]
-  },
-  "include": ["src", "vitest.config.ts"]
-}
