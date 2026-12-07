@@ -84,3 +84,15 @@
 	machineId = cli/68686b9ec0174d97b91b7968d6039c2f
 [safe]
 	directory = /Users/ryotamurakami/actions-runner/nativew/_work/nativew/nativew
+[credential "https://origin.cursor.com/git"]
+	helper = 
+	helper = !/Users/ryotamurakami/.local/bin/origin credential-helper
+[credential "https://origin.cursor.com"]
+	helper = 
+	helper = !/Users/ryotamurakami/.local/bin/origin credential-helper
+[http "https://origin.cursor.com"]
+	postBuffer = 67108864
+[fetch]
+	uriprotocols = https
+[transfer]
+	bundleURI = true
