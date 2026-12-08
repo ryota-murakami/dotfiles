@@ -21,6 +21,7 @@ query($owner: String!, $repo: String!, $pr: Int!) {
           comments(first: 3) {
             nodes {
               body
+              createdAt
               author { login }
               databaseId
             }
