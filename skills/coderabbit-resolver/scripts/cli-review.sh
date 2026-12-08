@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # cli-review.sh — Review a PR locally with the CodeRabbit CLI when no PR-side review covers its head
-#                 (the bot was rate limited, reviews were paused, or `cli` mode disabled it)
+#                 (the bot was rate limited and is out of the PR, reviews were paused, or `cli` mode disabled it)
 #
 # Usage: bash cli-review.sh <owner> <repo> <pr_number>
 #        bash cli-review.sh --verify <log> <head_sha> [accepted_findings]
@@ -29,9 +29,10 @@
 #          Exit 0 when the review completed with 0 findings
 #          Exit 4 when the review completed with findings (audit them, review-loop.md Step 6b)
 #          Exit 1 on a usage or precondition error (local HEAD is not the PR head, ...)
-#          Exit 5 when the CLI is not installed or not signed in (fall back to wait-for-ratelimit.sh)
+#          Exit 5 when the CLI is not installed or not signed in
 #          Exit 6 when the CLI refused the review over its own rate limit or quota
-#                 (fall back to wait-for-ratelimit.sh)
+#                 After exit 5 or 6 the CLI is out of the PR as well: no wait, no retry; review with
+#                 /open-code-review-delegate instead (review-loop.md Step 6b item 6)
 #          Exit 7 on any other CLI error (scope too large, network, no complete event), and when
 #                 the run reused an earlier result instead of reading the files ("reused": true)
 #          Verify mode:
@@ -144,13 +145,13 @@ esac
 
 # 1. The CLI must be installed and signed in.
 if ! command -v "$CLI" >/dev/null 2>&1; then
-  echo "CodeRabbit CLI ($CLI) is not installed (https://docs.coderabbit.ai/cli). Fall back to wait-for-ratelimit.sh."
+  echo "CodeRabbit CLI ($CLI) is not installed (https://docs.coderabbit.ai/cli). Review with /open-code-review-delegate instead (review-loop.md Step 6b item 6)."
   exit 5
 fi
 AUTH_FAILED=0
 AUTH_OUT=$("$CLI" auth status 2>&1) || AUTH_FAILED=1
 if [ "$AUTH_FAILED" -eq 1 ] || grep -qiE "$AUTH_RE" <<<"$AUTH_OUT"; then
-  echo "CodeRabbit CLI is not signed in. Ask the user to run \`$CLI auth login\`, or fall back to wait-for-ratelimit.sh."
+  echo "CodeRabbit CLI is not signed in (\`$CLI auth login\` signs in). Review with /open-code-review-delegate instead (review-loop.md Step 6b item 6)."
   exit 5
 fi
 
@@ -211,7 +212,7 @@ if [ -n "$ERRORS" ]; then
   # Narrower scopes the CLI suggests when the review is too large.
   jq -r '(.candidates // []) | if type == "array" then .[] else . end | "  candidate: " + tostring' <<<"$ERRORS" || true
   if grep -qiE "$RATE_LIMIT_RE" <<<"$ERRORS"; then
-    echo "The CLI is rate limited as well. Fall back as review-loop.md Step 6b item 6 says."
+    echo "The CLI is rate limited as well: it is out of this PR too. Do not wait for it; review with /open-code-review-delegate instead (review-loop.md Step 6b item 6)."
     exit 6
   fi
   exit 7
@@ -223,11 +224,11 @@ if [ -z "$STATUS" ]; then
   echo "The CLI exited ($CLI_EXIT) without a complete event. Last lines of stderr:"
   tail -20 "$LOG.stderr" | sed 's/^/  /'
   if grep -qiE "$RATE_LIMIT_RE" "$LOG.stderr"; then
-    echo "The CLI is rate limited as well. Fall back as review-loop.md Step 6b item 6 says."
+    echo "The CLI is rate limited as well: it is out of this PR too. Do not wait for it; review with /open-code-review-delegate instead (review-loop.md Step 6b item 6)."
     exit 6
   fi
   if grep -qiE "$AUTH_RE" "$LOG.stderr"; then
-    echo "CodeRabbit CLI is not signed in. Ask the user to run \`$CLI auth login\`."
+    echo "CodeRabbit CLI is not signed in (\`$CLI auth login\` signs in). Review with /open-code-review-delegate instead (review-loop.md Step 6b item 6)."
     exit 5
   fi
   exit 7

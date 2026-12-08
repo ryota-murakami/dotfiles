@@ -1,5 +1,5 @@
-"""Tests for scripts/cli-review.sh, scripts/check-ci-status.sh (its CR_CLI_LOG branch, review layers and CI verdict),
-the rate-limit detection of scripts/wait-for-ratelimit.sh, and scripts/ensure-cli-ignore.sh.
+"""Tests for scripts/cli-review.sh, scripts/check-ci-status.sh (its CR_CLI_LOG and CR_OCR_SHA branches, review layers
+and CI verdict), and scripts/ensure-cli-ignore.sh.
 
 Run from anywhere: python3 tests/run_tests.py
 The fakes in tests/bin stand in for gh and the CodeRabbit CLI, and a throwaway git repo
@@ -95,8 +95,9 @@ def run(name, args, expect, env=None, contains=(), absent=(), cwd=REPO):
     e["PATH"] = os.path.join(T, "bin") + os.pathsep + e["PATH"]
     e["CR_CLI_LOG_DIR"] = LOGS
     e["FAKE_HEAD"] = HEAD
-    for k in ("CR_CLI_LOG", "CR_CLI_ACCEPT", "CR_CLI_MODE", "CR_CLI_BIN", "FAKE_BUILD", "FAKE_CHECKS", "FAKE_CR_DESC",
-              "FAKE_CR_RUN_TITLE", "FAKE_COMMENT", "FAKE_REVIEW_IDS", "FAKE_HEAD_FIRST", "FAKE_BODY"):
+    for k in ("CR_CLI_LOG", "CR_CLI_ACCEPT", "CR_CLI_MODE", "CR_OCR_SHA", "CR_CLI_BIN", "FAKE_BUILD", "FAKE_CHECKS", "FAKE_CR_DESC",
+              "FAKE_CR_RUN_TITLE", "FAKE_COMMENT", "FAKE_REVIEW_IDS", "FAKE_HEAD_FIRST", "FAKE_HEAD_LATER", "FAKE_HEAD_LATER_AFTER",
+              "FAKE_BODY"):
         e.pop(k, None)
     # The gate polls every second, and each run gets its own state for the fake gh.
     e["CR_CHECK_INTERVAL"] = "1"
@@ -158,8 +159,10 @@ run("verify: accept is not a number", V + [OK0, HEAD, "x"], 1, contains=["whole 
 run("verify: too few arguments", V + [OK0], 1, contains=["Usage"])
 
 # review mode: preconditions
-run("review: CLI not installed", [CR, "o", "r", "1"], 5, env={"CR_CLI_BIN": "/nonexistent/coderabbit"}, contains=["not installed"])
-run("review: CLI signed out", [CR, "o", "r", "1"], 5, env={**FAKE, "FAKE_AUTH": "fail"}, contains=["auth login"])
+run("review: CLI not installed", [CR, "o", "r", "1"], 5, env={"CR_CLI_BIN": "/nonexistent/coderabbit"},
+    contains=["not installed", "/open-code-review-delegate"], absent=["wait-for-ratelimit"])
+run("review: CLI signed out", [CR, "o", "r", "1"], 5, env={**FAKE, "FAKE_AUTH": "fail"},
+    contains=["auth login", "/open-code-review-delegate"], absent=["wait-for-ratelimit"])
 run("review: PR not open", [CR, "o", "r", "1"], 1, env={**FAKE, "FAKE_PR_STATE": "MERGED"}, contains=["is MERGED"])
 run("review: PR number not numeric", [CR, "o", "r", "abc"], 1, env=FAKE, contains=["Usage"])
 run("review: checkout is not the PR head", [CR, "o", "r", "1"], 1, env={**FAKE, "FAKE_HEAD": OTHER}, contains=["is not the PR head"])
@@ -181,10 +184,12 @@ run("review: 2 findings", [CR, "o", "r", "1"], 4, env={**FAKE, "FAKE_MODE": "fin
     contains=["#1 [major] src/a.ts: Guard against null.", "#2 [minor] src/b.ts: Rename x to count", "CR_CLI_MODE=1 CR_CLI_LOG=", "CR_CLI_ACCEPT=2"])
 run("verify: the 2-finding log with both accepted", V + [newest_log(), HEAD, "2"], 0)
 run("review: CLI rate limited (error event)", [CR, "o", "r", "1"], 6, env={**FAKE, "FAKE_MODE": "ratelimit"},
-    contains=["Rate limit exceeded", "rate limited as well"])
+    contains=["Rate limit exceeded", "rate limited as well", "/open-code-review-delegate"], absent=["wait-for-ratelimit"])
 run("review: scope too large", [CR, "o", "r", "1"], 7, env={**FAKE, "FAKE_MODE": "scope"}, contains=["Review scope too large", "candidate:"])
-run("review: CLI rate limited (stderr only)", [CR, "o", "r", "1"], 6, env={**FAKE, "FAKE_MODE": "stderr-ratelimit"})
-run("review: signed out mid-run (stderr only)", [CR, "o", "r", "1"], 5, env={**FAKE, "FAKE_MODE": "stderr-auth"})
+run("review: CLI rate limited (stderr only)", [CR, "o", "r", "1"], 6, env={**FAKE, "FAKE_MODE": "stderr-ratelimit"},
+    contains=["/open-code-review-delegate"])
+run("review: signed out mid-run (stderr only)", [CR, "o", "r", "1"], 5, env={**FAKE, "FAKE_MODE": "stderr-auth"},
+    contains=["/open-code-review-delegate"])
 run("review: CLI crash", [CR, "o", "r", "1"], 7, env={**FAKE, "FAKE_MODE": "crash"}, contains=["without a complete event", "boom"])
 run("review: failed status", [CR, "o", "r", "1"], 7, env={**FAKE, "FAKE_MODE": "failed"}, contains=["not a completed review"])
 run("review: a run that reused an earlier result is no review", [CR, "o", "r", "1"], 7, env={**FAKE, "FAKE_MODE": "reused"},
@@ -195,7 +200,8 @@ run("verify: the reused log it wrote is refused", V + [newest_log(), HEAD], 1, c
 C = [os.path.join(S, "check-ci-status.sh"), "o", "r", "1", "20"]
 C_SHORT = [os.path.join(S, "check-ci-status.sh"), "o", "r", "1", "2"]
 WALKTHROUGH = "<!-- walkthrough_start -->\n## Walkthrough\nok"
-run("gate: rate limited, no CLI log", C, 3, contains=["review HEAD with cli-review.sh", "Fall back to wait-for-ratelimit.sh"])
+run("gate: rate limited, no CLI log", C, 3,
+    contains=["review HEAD with cli-review.sh", "/open-code-review-delegate", "CR_OCR_SHA"], absent=["wait-for-ratelimit", "full review"])
 run("gate: rate limited, clean CLI log on HEAD", C, 0, env={"CR_CLI_LOG": OK0}, contains=["Accepted: the CLI review replaces", "All checks passed."])
 run("gate: rate limited, CLI findings not accepted", C, 3, env={"CR_CLI_LOG": F2}, contains=["Not merge-ready"])
 run("gate: rate limited, CLI findings accepted", C, 0, env={"CR_CLI_LOG": F2, "CR_CLI_ACCEPT": "2"})
@@ -224,7 +230,7 @@ run("gate: review in progress is not replaced", C, 3, env={"FAKE_CR_DESC": "Revi
 # in that status without leaving a review (switch-time 7886215 and 77b5483).
 REVIEWED = {"FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": WALKTHROUGH}
 run("gate: completed status without a review on HEAD asks for a CLI review", C, 3, env={**REVIEWED, "FAKE_REVIEW_IDS": ""},
-    contains=["No CodeRabbit review object", "review HEAD with cli-review.sh"], absent=["Fall back to wait-for-ratelimit.sh"])
+    contains=["No CodeRabbit review object", "review HEAD with cli-review.sh"], absent=["wait-for-ratelimit"])
 run("gate: completed status without a review on HEAD, clean CLI log", C, 0, env={**REVIEWED, "FAKE_REVIEW_IDS": "", "CR_CLI_LOG": OK0},
     contains=["Accepted: the CLI review replaces", "All checks passed."])
 run("gate: completed status without a review on HEAD, CLI log for another commit", C, 3,
@@ -247,7 +253,7 @@ NEUTRAL_RATE_LIMITED = {"FAKE_CHECKS": NEUTRAL, "FAKE_CR_DESC": "", "FAKE_CR_RUN
                         "FAKE_COMMENT": WALKTHROUGH, "FAKE_REVIEW_IDS": ""}
 run("gate: neutral rate-limited check run asks for a CLI review instead of failing", C, 3, env=NEUTRAL_RATE_LIMITED,
     contains=["neutral or skipped", '"Review rate limited" — no real review ran', "review HEAD with cli-review.sh",
-              "Fall back to wait-for-ratelimit.sh"],
+              "/open-code-review-delegate"],
     absent=["not in completed+success", "All checks passed."])
 run("gate: neutral rate-limited check run, clean CLI log on HEAD", C, 0, env={**NEUTRAL_RATE_LIMITED, "CR_CLI_LOG": OK0},
     contains=["Accepted: the CLI review replaces", "All checks passed."])
@@ -269,7 +275,7 @@ FINISHED = {"FAKE_CR_DESC": "", "FAKE_CR_RUN_TITLE": "Finished", "FAKE_COMMENT":
 run("gate: Finished check run and a review on HEAD let the PR merge", C, 0, env=FINISHED,
     contains=['"Finished" — checking that a review exists', "left 1 review(s)", "All checks passed."])
 run("gate: Finished check run without a review on HEAD asks for a CLI review", C, 3, env={**FINISHED, "FAKE_REVIEW_IDS": ""},
-    contains=["No CodeRabbit review object", "review HEAD with cli-review.sh"], absent=["Fall back to wait-for-ratelimit.sh"])
+    contains=["No CodeRabbit review object", "review HEAD with cli-review.sh"], absent=["wait-for-ratelimit"])
 run("gate: a commit status and a check run are judged together", C, 3,
     env={"FAKE_CR_DESC": "Review completed", "FAKE_CR_RUN_TITLE": "Review rate limited", "FAKE_COMMENT": WALKTHROUGH},
     contains=['"Review completed / Review rate limited" — no real review ran'])
@@ -318,7 +324,7 @@ run("gate: checks read while HEAD moved are read again", C, 0, env={**REVIEWED, 
 
 # check-ci-status.sh: `cli` mode (`CR_CLI_MODE=1`) and a CLI log without a bot check
 run("gate: CLI mode, no log, asks for a CLI review", C, 3, env={"CR_CLI_MODE": "1"},
-    contains=["CLI mode", "cli-review.sh"], absent=["CodeRabbit not found on HEAD yet", "Fall back to wait-for-ratelimit.sh", "All checks passed."])
+    contains=["CLI mode", "cli-review.sh"], absent=["CodeRabbit not found on HEAD yet", "wait-for-ratelimit", "All checks passed."])
 run("gate: CLI mode, no CodeRabbit check, no log", C, 3,
     env={"CR_CLI_MODE": "1", "FAKE_CHECKS": "build|pass|SUCCESS"},
     contains=["CLI mode", "cli-review.sh"], absent=["CodeRabbit not found on HEAD yet", "Timeout"])
@@ -343,26 +349,51 @@ run("gate: CLI log without a CodeRabbit check does not wait", C, 0,
     env={"CR_CLI_LOG": OK0, "FAKE_CHECKS": "build|pass|SUCCESS"},
     contains=["Accepted: the CLI review replaces", "All checks passed."], absent=["CodeRabbit not found"])
 
-# wait-for-ratelimit.sh: the fallback must recognise the same check-run-only rate limit, or the
-# stale walkthrough reads as "a real review ran" and the recovery dead-ends at exit 1. A fake `sleep`
-# skips the wait; the fake gh prints the `full review` comment instead of posting it.
-SLEEPLESS = os.path.join(WORK, "sleepless")
-os.makedirs(SLEEPLESS)
-with open(os.path.join(SLEEPLESS, "sleep"), "w") as f:
-    f.write("#!/bin/sh\nexit 0\n")
-os.chmod(os.path.join(SLEEPLESS, "sleep"), 0o755)
-NO_WAIT = {"PATH": os.pathsep.join([SLEEPLESS, os.path.join(T, "bin"), os.environ["PATH"]])}
-WR = [os.path.join(S, "wait-for-ratelimit.sh"), "o", "r", "1"]
-run("wait: neutral rate-limited check run is detected despite a stale walkthrough", WR, 0,
-    env={**NO_WAIT, "FAKE_CR_DESC": "", "FAKE_CR_RUN_TITLE": "Review rate limited", "FAKE_COMMENT": WALKTHROUGH},
-    contains=['"Review rate limited" — rate limited (authoritative)', "POSTED: pr comment 1", "full review"])
-run("wait: Finished check run with a walkthrough is not a rate limit", WR, 1,
-    env={**NO_WAIT, "FAKE_CR_DESC": "", "FAKE_CR_RUN_TITLE": "Finished", "FAKE_COMMENT": WALKTHROUGH},
-    absent=["POSTED"])
-run("wait: cooldown comment without literal rate-limit text is detected", WR, 0,
-    env={**NO_WAIT, "FAKE_CR_DESC": "", "FAKE_CR_RUN_TITLE": "Finished",
-         "FAKE_COMMENT": "Please wait 14 minutes before requesting another review."},
-    contains=["Rate limit detected!", "Detected wait time: 14 minute(s)", "POSTED: pr comment 1", "full review"])
+# check-ci-status.sh: an Open Code Review of HEAD (`CR_OCR_SHA`) stands in when the CodeRabbit CLI is
+# rate limited or cannot run (cli-review.sh exit 5 or 6). The CLI is then out of the PR as the bot is,
+# so the gate must pass on CI and that review alone, and only for the commit it read.
+run("gate: Open Code Review of HEAD lets the PR merge when the CLI could not review", C, 0,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["Accepted: the Open Code Review covers " + HEAD[:7], "All checks passed."], absent=["CodeRabbit not found"])
+run("gate: Open Code Review of an earlier commit does not cover HEAD", C, 3,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": PARENT},
+    contains=["covers " + PARENT[:7] + ", not HEAD " + HEAD[:7], "Not merge-ready"], absent=["All checks passed."])
+run("gate: Open Code Review named by a short SHA is refused", C, 3,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD[:7]}, contains=["Not merge-ready"], absent=["All checks passed."])
+run("gate: Open Code Review of HEAD, failed CI still blocks", C, 1,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_BUILD": "fail|FAILURE"},
+    contains=["- build: fail (FAILURE)"], absent=["Accepted: the Open Code Review", "All checks passed."])
+run("gate: Open Code Review of HEAD, pending CI still waits", C_SHORT, 2,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pending|IN_PROGRESS"},
+    contains=["Timeout after 2s"], absent=["All checks passed."])
+run("gate: Open Code Review of HEAD stands in for a rate-limited bot review", C, 0, env={"CR_OCR_SHA": HEAD},
+    contains=["Accepted: the Open Code Review covers", "All checks passed."])
+run("gate: Open Code Review without a CodeRabbit check does not wait for the bot", C, 0,
+    env={"CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["Accepted: the Open Code Review covers", "All checks passed."], absent=["CodeRabbit not found"])
+run("gate: a CLI review of HEAD is read before an Open Code Review", C, 0,
+    env={"CR_CLI_MODE": "1", "CR_CLI_LOG": OK0, "CR_OCR_SHA": OTHER},
+    contains=["Accepted: the CLI review covers", "All checks passed."], absent=["Open Code Review"])
+run("gate: real bot review on HEAD needs no Open Code Review", C, 0, env={**REVIEWED, "CR_OCR_SHA": OTHER},
+    contains=["left 1 review(s)", "All checks passed."], absent=["Open Code Review"])
+
+# check-ci-status.sh: the commit the gate verified is the one to merge. A push that lands while the
+# review of HEAD is being checked moves the head to a commit nobody read: the gate must read again
+# and judge that one, and on success it names the commit it verified, so that the merge
+# (--match-head-commit) takes it from the gate and not from a later read of the PR.
+PUSHED = {"FAKE_HEAD_LATER": NEWHEAD, "FAKE_HEAD_LATER_AFTER": "2"}
+run("gate: a push while the Open Code Review was checked leaves the new head unreviewed", C, 3,
+    env={**PUSHED, "CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["HEAD moved while the review was checked", "not HEAD " + NEWHEAD[:7], "Not merge-ready"],
+    absent=["All checks passed.", "VERIFIED_SHA="])
+run("gate: a push while the CLI review was checked leaves the new head unreviewed", C, 3,
+    env={**PUSHED, "CR_CLI_MODE": "1", "CR_CLI_LOG": OK0, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["HEAD moved while the review was checked", "Not merge-ready"], absent=["All checks passed.", "VERIFIED_SHA="])
+run("gate: success names the commit it verified, for the merge", C, 0, env=REVIEWED,
+    contains=["All checks passed.", "VERIFIED_SHA=" + HEAD])
+run("gate: an accepted Open Code Review names the commit it verified", C, 0,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["Accepted: the Open Code Review covers", "VERIFIED_SHA=" + HEAD])
 
 # ensure-cli-ignore.sh: write `@coderabbitai ignore` into the PR description
 EI = [os.path.join(S, "ensure-cli-ignore.sh"), "o", "r", "1"]

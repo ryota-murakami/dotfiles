@@ -8,7 +8,8 @@
 # @param repo - GitHub repository name
 # @param pr_number - Pull request number
 # @param max_wait_seconds - Maximum wait time (default: 300 = 5 minutes)
-# @returns Exit 0 only when:
+# @returns Exit 0, after printing `VERIFIED_SHA=<the head every check below is about>` (the
+#          commit to merge with --match-head-commit), only when:
 #          - CI is green: `gh pr checks` has no check pending, none in its
 #            `fail` bucket (failure, error, timed out, waiting for approval)
 #            and none in `cancel`. gh keeps only the newest run of each check
@@ -35,7 +36,10 @@
 #          - or, in place of (a) to (c) when they show no PR-side review of HEAD
 #            (or when CR_CLI_MODE=1):
 #            CR_CLI_LOG holds a fresh CodeRabbit CLI review on HEAD that
-#            `cli-review.sh --verify` accepts.
+#            `cli-review.sh --verify` accepts;
+#          - or, when the CLI could not review either (cli-review.sh exit 5 or 6)
+#            and no CR_CLI_LOG is given: CR_OCR_SHA, the commit an Open Code
+#            Review (/open-code-review-delegate) read with no bug left, is HEAD.
 #          Exit 1 when a check failed or was cancelled (the script lists them),
 #                 CodeRabbit's included. CI is judged before the
 #                 review: fixing it moves HEAD, which needs a new review anyway.
@@ -49,19 +53,28 @@
 #                 2026-09-07 — merged an unreviewed diff on GATE_EXIT=0).
 #                 Unless the review is still running, the caller should switch to
 #                 cli-review.sh and rerun with CR_CLI_MODE=1 CR_CLI_LOG
-#                 (review-loop.md Step 6b).
+#                 (review-loop.md Step 6b). The bot is then out of the PR: nothing
+#                 here sends the caller back to wait for it or ask it again.
 #                 In CLI mode (`CR_CLI_MODE=1`) exit 3 also means CI is green
-#                 and no accepted CLI log covers HEAD yet.
+#                 and neither an accepted CLI log nor an Open Code Review covers
+#                 HEAD yet.
 #
 # Environment (optional):
 #   CR_CLI_LOG         log written by cli-review.sh (review-loop.md Step 6b); read
 #                      when CR_CLI_MODE=1 or when the PR-side review did not cover HEAD
 #   CR_CLI_ACCEPT      number of non-bug/skipped findings in that HEAD log
 #                      dispositioned by hand (default 0)
-#   CR_CLI_MODE        1 = CLI review owns the gate (`cli` argument, or switched
-#                      to CLI after a rate-limit cooldown comment): do not wait
+#   CR_CLI_MODE        1 = the GitHub bot is out of this PR (`cli` argument, or
+#                      dropped after its rate-limit cooldown comment): do not wait
 #                      for a CodeRabbit GitHub check, ignore leftover bot reviews,
-#                      and require CR_CLI_LOG on HEAD.
+#                      and require CR_CLI_LOG on HEAD, or CR_OCR_SHA when the CLI
+#                      could not review.
+#   CR_OCR_SHA         full SHA of the commit an Open Code Review
+#                      (/open-code-review-delegate) read with no bug left; used
+#                      when the CodeRabbit CLI is rate limited or cannot run
+#                      (review-loop.md Step 6b item 6). Accepted only when it is
+#                      HEAD: a push after that review needs a new one. Read only
+#                      when CR_CLI_LOG is not set.
 #   CR_CHECK_INTERVAL  seconds between polls (default 10)
 
 set -euo pipefail
@@ -124,10 +137,10 @@ while [ "$ELAPSED" -lt "$MAX_WAIT" ]; do
     echo "  Checks on ${HEAD_SHA:0:7}: $((TOTAL - PENDING))/$TOTAL finished, CodeRabbit: $CR_PASS pass / $CR_TOTAL found (${ELAPSED}s elapsed)"
   fi
 
-  # No CodeRabbit check: wait for the bot unless this is a CLI review (cli mode,
-  # or a CR_CLI_LOG already in hand). `@coderabbitai ignore` often posts none.
+  # No CodeRabbit check: wait for the bot unless another review stands in (cli mode,
+  # or a CR_CLI_LOG or CR_OCR_SHA already in hand). `@coderabbitai ignore` often posts none.
   if [ "$CR_TOTAL" -eq 0 ]; then
-    if [ "${CR_CLI_MODE:-}" != 1 ] && [ -z "${CR_CLI_LOG:-}" ]; then
+    if [ "${CR_CLI_MODE:-}" != 1 ] && [ -z "${CR_CLI_LOG:-}" ] && [ -z "${CR_OCR_SHA:-}" ]; then
       echo "  CodeRabbit not found on HEAD yet. Waiting..."
       wait_more
       continue
@@ -174,7 +187,7 @@ while [ "$ELAPSED" -lt "$MAX_WAIT" ]; do
     # Layers (a)–(c) stay for the default path only.
     echo ""
     if [ "${CR_CLI_MODE:-}" = 1 ]; then
-      echo "CLI mode: a CodeRabbit CLI review must cover ${HEAD_SHA:0:7} (the GitHub bot is disabled)."
+      echo "CLI mode: a CodeRabbit CLI review must cover ${HEAD_SHA:0:7} (the GitHub bot is out of this PR)."
       NO_REVIEW="cli mode"
     else
     # No CodeRabbit check is pending, failed or cancelled here, so one that did not
@@ -275,30 +288,51 @@ while [ "$ELAPSED" -lt "$MAX_WAIT" ]; do
     fi
     fi
 
-    # A PR-side review that did not cover HEAD can be replaced by a CodeRabbit CLI
-    # review of HEAD (cli-review.sh, review-loop.md Step 6b). Without one, exit 3.
+    # A PR-side review that did not cover HEAD is replaced by a CodeRabbit CLI review
+    # of HEAD (cli-review.sh, review-loop.md Step 6b), and that one, when the CLI is
+    # rate limited or cannot run, by an Open Code Review of HEAD (Step 6b item 6).
+    # The bot is never waited for or asked again. Without either review, exit 3.
     if [ -n "$NO_REVIEW" ]; then
-      if [ -z "${CR_CLI_LOG:-}" ]; then
-        echo "  Caller must review HEAD with cli-review.sh (review-loop.md Step 6b) and rerun with CR_CLI_LOG set."
-        if [ "$NO_REVIEW" = "rate limited" ]; then
-          echo "  Fall back to wait-for-ratelimit.sh only when the CLI cannot run (cli-review.sh exit 5 or 6)."
+      if [ -n "${CR_CLI_LOG:-}" ]; then
+        echo "  Checking the CodeRabbit CLI review in CR_CLI_LOG instead..."
+        if ! bash "$SCRIPT_DIR/cli-review.sh" --verify "$CR_CLI_LOG" "$HEAD_SHA" "${CR_CLI_ACCEPT:-0}"; then
+          echo "  That CLI review does not cover HEAD (see above). Not merge-ready."
+          exit 3
         fi
-        exit 3
-      fi
-      echo "  Checking the CodeRabbit CLI review in CR_CLI_LOG instead..."
-      if ! bash "$SCRIPT_DIR/cli-review.sh" --verify "$CR_CLI_LOG" "$HEAD_SHA" "${CR_CLI_ACCEPT:-0}"; then
-        echo "  That CLI review does not cover HEAD (see above). Not merge-ready."
-        exit 3
-      fi
-      if [ "$NO_REVIEW" = "cli mode" ]; then
-        echo "  Accepted: the CLI review covers ${HEAD_SHA:0:7}."
+        if [ "$NO_REVIEW" = "cli mode" ]; then
+          echo "  Accepted: the CLI review covers ${HEAD_SHA:0:7}."
+        else
+          echo "  Accepted: the CLI review replaces the missing PR-side review on ${HEAD_SHA:0:7}."
+        fi
+      elif [ -n "${CR_OCR_SHA:-}" ]; then
+        # Only the commit the Open Code Review read: a fix pushed after it moved HEAD
+        if [ "$CR_OCR_SHA" != "$HEAD_SHA" ]; then
+          echo "  The Open Code Review in CR_OCR_SHA covers ${CR_OCR_SHA:0:7}, not HEAD ${HEAD_SHA:0:7} (the full SHA must match)."
+          echo "  Review HEAD again with /open-code-review-delegate (review-loop.md Step 6b item 6). Not merge-ready."
+          exit 3
+        fi
+        echo "  Accepted: the Open Code Review covers ${HEAD_SHA:0:7} (the CodeRabbit CLI could not review)."
       else
-        echo "  Accepted: the CLI review replaces the missing PR-side review on ${HEAD_SHA:0:7}."
+        echo "  Caller must review HEAD with cli-review.sh (review-loop.md Step 6b) and rerun with CR_CLI_MODE=1 CR_CLI_LOG set."
+        echo "  When the CLI is rate limited or cannot run (cli-review.sh exit 5 or 6), review HEAD with"
+        echo "  /open-code-review-delegate instead and rerun with CR_CLI_MODE=1 CR_OCR_SHA=<reviewed SHA> (Step 6b item 6)."
+        exit 3
       fi
     fi
 
+    # A push that landed while the review was checked made another commit the head, one that
+    # nobody verified: read again and judge that commit.
+    if [ "$(head_sha)" != "$HEAD_SHA" ]; then
+      echo "  HEAD moved while the review was checked. Reading again..."
+      wait_more
+      continue
+    fi
+
+    # The commit every check above is about. The merge takes it from this line
+    # (--match-head-commit), not from a later read of the PR head.
     echo ""
     echo "All checks passed."
+    echo "VERIFIED_SHA=$HEAD_SHA"
     exit 0
   fi
 
