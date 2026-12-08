@@ -99,7 +99,7 @@ Parse the result with python3 or jq. Categorize threads:
 - **Unresolved + CodeRabbit-authored** → needs action
 - **Already resolved** → skip
 - **Outdated** → verify if still relevant
-- **Opened after the bot was dropped** (`CLI_SWITCHED=1` and the thread's first comment has a `createdAt` later than `SWITCHED_AT`) → not read, not counted: the bot is out of this PR (Step 6b)
+- **Opened after the bot was dropped** (`CLI_SWITCHED=1` and the thread's first comment has a `createdAt` later than `SWITCHED_AT`) → not read, not counted: the bot is out of this PR (Step 6b). In a thread it opened before that, a comment it adds after `SWITCHED_AT` is not read either
 
 ### 1b. Get Review Body Comments (Outside-Diff)
 
@@ -429,7 +429,9 @@ gh pr view $PR_NUMBER --json mergeable,mergeStateStatus
 
 # Step 9 merges only the commit the gate in #4 verified: the `VERIFIED_SHA=<sha>` line it printed
 # under "All checks passed.". Do not read the PR head again for it: a commit pushed after the
-# gate ran is one that nobody reviewed.
+# gate ran is one that nobody reviewed. That SHA must also be the audited HEAD of Step 1c: when
+# it is another commit, a push landed between the audit and the gate, so audit that commit
+# (Steps 1a–1c) and run the gate again before merging.
 ```
 
 **ALL five must be satisfied before merging.** An incomplete outside-diff audit blocks the merge even with zero unresolved inline threads, an approval, and green CI. A non-zero exit from check-ci-status.sh also blocks the merge. Exit 3 means no CodeRabbit review covers HEAD (rate limited, paused, or no review on that commit), even though the GitHub Checks API reports success, and neither an accepted CLI review nor an Open Code Review of HEAD replaces it. Don't rely on the repository to refuse a bad merge: it may require no checks and no reviews.
