@@ -22,7 +22,7 @@ Each PR uses its reviewers in this order and never goes back to an earlier one:
 
 1. **GitHub bot.** Used until it comments a rate-limit cooldown, or leaves HEAD unreviewed in another way (Step 6a exit 3). What it posted before that, usually its first review, is still audited, fixed or answered, and resolved (Steps 1–5). From that moment it is out of this PR (Step 6b): its cooldown is not waited for, it is never asked again (`@coderabbitai review` / `full review` / `resume`), nothing it posts afterwards is read, and its review or approval of HEAD is no merge condition any more.
 2. **CodeRabbit CLI** (Step 6b items 1–5). Used until `cli-review.sh` exits 5 or 6 (not installed, not signed in, rate limited). From then it is out of this PR too: no wait for its window, no second try.
-3. **Open Code Review** (`/open-code-review-delegate`, Step 6b item 6). It runs in the host agent and has no rate limit, so no reviewer is ever waited for.
+3. **Open Code Review** (`/open-code-review-delegate`, Step 6b item 6). It runs in the host agent, on the host agent's own usage and with no rate limit of its own, so no reviewer's window is ever waited for.
 
 The PR merges once the reviewer in use detects no bugs on HEAD and CI is green (Step 8).
 
@@ -295,7 +295,7 @@ The CLI has its own costs. Each run counts toward the account's CLI reviews (`co
 
    Record the CLI review on the PR, because no bot review object will show it. Include the reviewed SHA, the number of passes, and each finding with its bug/non-bug disposition.
 
-6. **Open Code Review when the CLI is rate limited or cannot run (exit 5 or 6).** The CLI is out of this PR for good too. Set `OCR_SWITCHED=1`. Do not wait for its window (no `ScheduleWakeup` for it), do not run `cli-review.sh` on this PR again, and never go back to the bot. Review with the Open Code Review delegation skill instead: it runs in the host agent, so it has no rate limit and is never waited for. This holds in `cli` mode too.
+6. **Open Code Review when the CLI is rate limited or cannot run (exit 5 or 6).** The CLI is out of this PR for good too. Set `OCR_SWITCHED=1`. Do not wait for its window (no `ScheduleWakeup` for it), do not run `cli-review.sh` on this PR again, and never go back to the bot. Review with the Open Code Review delegation skill instead: it runs in the host agent, on the host agent's own usage and with no rate limit of its own, so there is no window to wait for. This holds in `cli` mode too.
 
    1. **Review the PR's commits.** With the checkout on the PR head (item 1), invoke `/open-code-review-delegate` on the PR's range and follow that skill's steps (rules, diffs, every reviewable file reviewed or skipped with a reason):
 
@@ -307,7 +307,7 @@ The CLI has its own costs. Each run counts toward the account's CLI reviews (`co
 
       When a CLI pass on this PR completed before the CLI was dropped and its bugs are fixed, the range may start at the commit that pass read (`--from <head in that CLI log>`): the Open Code Review then reads the commits the CLI never saw.
 
-   2. **Audit for bugs only**, as in item 3. Add each finding to the Step 1c audit table, citing `OCR <reviewed sha>#<n>` as its source, and verify it against the current code. A **bug** (that skill's Critical or High: wrong behavior, crash, race condition, data loss, security vulnerability or regression in code this PR changed) is fixed, validated (Step 3), committed and pushed (Step 4). Everything else is recorded as `SKIPPED (non-bug: <reason>)` or `SKIPPED (false positive: <reason>)` with no code change.
+   2. **Audit for bugs only**, by item 3's classification, which goes by behavior and not by the severity the review gave. Add each finding to the Step 1c audit table, citing `OCR <reviewed sha>#<n>` as its source, and verify it against the current code. A verified **bug** in code this PR changed (wrong behavior, runtime error or crash, race condition, data corruption or loss, security vulnerability, broken edge case, regression) is fixed whatever its severity, a Medium error-handling gap included; then validate (Step 3), commit and push (Step 4). A finding that names no real bug (style, naming, an optional refactor, docs, a false positive) is recorded as `SKIPPED (non-bug: <reason>)` or `SKIPPED (false positive: <reason>)` with no code change.
 
    3. **Merge once no bugs are detected — do NOT repeat until 0 findings.** After a bug fix, review the fix on the new HEAD (`--from <the SHA the previous pass read> --to HEAD`). At most **3** passes per PR: if the 3rd still detects real bugs, stop and report them (single PR) or record the PR as `SKIPPED (Open Code Review bugs remained after 3 passes)` (`--bulk`).
 
@@ -427,8 +427,9 @@ fi
 # 5. PR is mergeable
 gh pr view $PR_NUMBER --json mergeable,mergeStateStatus
 
-# Then print the head these five checks covered. Step 9 merges only this commit.
-gh pr view $PR_NUMBER --json headRefOid -q '"AUDITED_SHA=" + .headRefOid'
+# Step 9 merges only the commit the gate in #4 verified: the `VERIFIED_SHA=<sha>` line it printed
+# under "All checks passed.". Do not read the PR head again for it: a commit pushed after the
+# gate ran is one that nobody reviewed.
 ```
 
 **ALL five must be satisfied before merging.** An incomplete outside-diff audit blocks the merge even with zero unresolved inline threads, an approval, and green CI. A non-zero exit from check-ci-status.sh also blocks the merge. Exit 3 means no CodeRabbit review covers HEAD (rate limited, paused, or no review on that commit), even though the GitHub Checks API reports success, and neither an accepted CLI review nor an Open Code Review of HEAD replaces it. Don't rely on the repository to refuse a bad merge: it may require no checks and no reviews.
@@ -447,8 +448,8 @@ Say so in the final report.
 Merge only the commit Step 8 verified, and keep the PRs stacked on this branch open. Run this as one command, and paste the SHA that Step 8 printed: shell variables don't carry over from earlier commands, and `--match-head-commit ""` would not guard anything.
 
 ```bash
-AUDITED_SHA=<SHA printed by Step 8>
-[[ "$AUDITED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Set AUDITED_SHA to the full head SHA from Step 8"; exit 1; }
+AUDITED_SHA=<the VERIFIED_SHA the gate printed in Step 8>
+[[ "$AUDITED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Set AUDITED_SHA to the full VERIFIED_SHA from Step 8's gate"; exit 1; }
 HEAD_BRANCH=$(gh pr view $PR_NUMBER --json headRefName -q .headRefName)
 BASE_BRANCH=$(gh pr view $PR_NUMBER --json baseRefName -q .baseRefName)
 [ -n "$HEAD_BRANCH" ] && [ -n "$BASE_BRANCH" ] || { echo "Could not read the PR's branches"; exit 1; }

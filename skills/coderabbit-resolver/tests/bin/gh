@@ -18,10 +18,19 @@ case "$*" in
   "pr view "*"--json headRefOid,baseRefName,state"*)
     printf '{"headRefOid":"%s","baseRefName":"main","state":"%s"}\n' "$FAKE_HEAD" "${FAKE_PR_STATE:-OPEN}" ;;
   "pr view "*"--json headRefOid"*)
-    # FAKE_HEAD_FIRST answers only the first read, as if a push landed right after it.
-    if [ -n "${FAKE_HEAD_FIRST:-}" ] && [ ! -e "$FAKE_STATE/head-read" ]; then
-      : > "$FAKE_STATE/head-read"
+    # The reads are counted. FAKE_HEAD_FIRST answers only the first one, as if a push landed right
+    # after it; FAKE_HEAD_LATER answers every read after the first FAKE_HEAD_LATER_AFTER, as if a
+    # push landed between two reads of one gate run.
+    reads=0
+    if [ -n "${FAKE_STATE:-}" ]; then
+      [ -f "$FAKE_STATE/head-reads" ] && reads=$(cat "$FAKE_STATE/head-reads")
+      reads=$((reads + 1))
+      echo "$reads" > "$FAKE_STATE/head-reads"
+    fi
+    if [ -n "${FAKE_HEAD_FIRST:-}" ] && [ "$reads" -eq 1 ]; then
       printf '%s\n' "$FAKE_HEAD_FIRST"
+    elif [ -n "${FAKE_HEAD_LATER:-}" ] && [ "$reads" -gt "${FAKE_HEAD_LATER_AFTER:-0}" ]; then
+      printf '%s\n' "$FAKE_HEAD_LATER"
     else
       printf '%s\n' "$FAKE_HEAD"
     fi ;;

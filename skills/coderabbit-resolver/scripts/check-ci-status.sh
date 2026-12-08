@@ -8,7 +8,8 @@
 # @param repo - GitHub repository name
 # @param pr_number - Pull request number
 # @param max_wait_seconds - Maximum wait time (default: 300 = 5 minutes)
-# @returns Exit 0 only when:
+# @returns Exit 0, after printing `VERIFIED_SHA=<the head every check below is about>` (the
+#          commit to merge with --match-head-commit), only when:
 #          - CI is green: `gh pr checks` has no check pending, none in its
 #            `fail` bucket (failure, error, timed out, waiting for approval)
 #            and none in `cancel`. gh keeps only the newest run of each check
@@ -319,8 +320,19 @@ while [ "$ELAPSED" -lt "$MAX_WAIT" ]; do
       fi
     fi
 
+    # A push that landed while the review was checked made another commit the head, one that
+    # nobody verified: read again and judge that commit.
+    if [ "$(head_sha)" != "$HEAD_SHA" ]; then
+      echo "  HEAD moved while the review was checked. Reading again..."
+      wait_more
+      continue
+    fi
+
+    # The commit every check above is about. The merge takes it from this line
+    # (--match-head-commit), not from a later read of the PR head.
     echo ""
     echo "All checks passed."
+    echo "VERIFIED_SHA=$HEAD_SHA"
     exit 0
   fi
 

@@ -95,8 +95,9 @@ def run(name, args, expect, env=None, contains=(), absent=(), cwd=REPO):
     e["PATH"] = os.path.join(T, "bin") + os.pathsep + e["PATH"]
     e["CR_CLI_LOG_DIR"] = LOGS
     e["FAKE_HEAD"] = HEAD
-    for k in ("CR_CLI_LOG", "CR_CLI_ACCEPT", "CR_CLI_MODE", "CR_CLI_BIN", "FAKE_BUILD", "FAKE_CHECKS", "FAKE_CR_DESC",
-              "FAKE_CR_RUN_TITLE", "FAKE_COMMENT", "FAKE_REVIEW_IDS", "FAKE_HEAD_FIRST", "FAKE_BODY"):
+    for k in ("CR_CLI_LOG", "CR_CLI_ACCEPT", "CR_CLI_MODE", "CR_OCR_SHA", "CR_CLI_BIN", "FAKE_BUILD", "FAKE_CHECKS", "FAKE_CR_DESC",
+              "FAKE_CR_RUN_TITLE", "FAKE_COMMENT", "FAKE_REVIEW_IDS", "FAKE_HEAD_FIRST", "FAKE_HEAD_LATER", "FAKE_HEAD_LATER_AFTER",
+              "FAKE_BODY"):
         e.pop(k, None)
     # The gate polls every second, and each run gets its own state for the fake gh.
     e["CR_CHECK_INTERVAL"] = "1"
@@ -375,6 +376,24 @@ run("gate: a CLI review of HEAD is read before an Open Code Review", C, 0,
     contains=["Accepted: the CLI review covers", "All checks passed."], absent=["Open Code Review"])
 run("gate: real bot review on HEAD needs no Open Code Review", C, 0, env={**REVIEWED, "CR_OCR_SHA": OTHER},
     contains=["left 1 review(s)", "All checks passed."], absent=["Open Code Review"])
+
+# check-ci-status.sh: the commit the gate verified is the one to merge. A push that lands while the
+# review of HEAD is being checked moves the head to a commit nobody read: the gate must read again
+# and judge that one, and on success it names the commit it verified, so that the merge
+# (--match-head-commit) takes it from the gate and not from a later read of the PR.
+PUSHED = {"FAKE_HEAD_LATER": NEWHEAD, "FAKE_HEAD_LATER_AFTER": "2"}
+run("gate: a push while the Open Code Review was checked leaves the new head unreviewed", C, 3,
+    env={**PUSHED, "CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["HEAD moved while the review was checked", "not HEAD " + NEWHEAD[:7], "Not merge-ready"],
+    absent=["All checks passed.", "VERIFIED_SHA="])
+run("gate: a push while the CLI review was checked leaves the new head unreviewed", C, 3,
+    env={**PUSHED, "CR_CLI_MODE": "1", "CR_CLI_LOG": OK0, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["HEAD moved while the review was checked", "Not merge-ready"], absent=["All checks passed.", "VERIFIED_SHA="])
+run("gate: success names the commit it verified, for the merge", C, 0, env=REVIEWED,
+    contains=["All checks passed.", "VERIFIED_SHA=" + HEAD])
+run("gate: an accepted Open Code Review names the commit it verified", C, 0,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["Accepted: the Open Code Review covers", "VERIFIED_SHA=" + HEAD])
 
 # ensure-cli-ignore.sh: write `@coderabbitai ignore` into the PR description
 EI = [os.path.join(S, "ensure-cli-ignore.sh"), "o", "r", "1"]
