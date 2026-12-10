@@ -51,3 +51,15 @@ test -f "/Users/ryotamurakami/.openclaw/completions/openclaw.fish"; and source "
 
 # 1Password Shell Plugins: doctl reads its DigitalOcean token from 1Password (Touch ID) instead of a saved config
 test -f ~/.config/op/plugins.sh; and source ~/.config/op/plugins.sh
+
+# >>> move-project >>>
+if status is-interactive
+    set -l move_project_root (command claude plugin list --json | python3 -Ic '
+import json, sys
+print(next((p["installPath"] for p in json.load(sys.stdin)
+            if p["id"] == "move-project@laststance" and p["scope"] == "user" and p["enabled"]), ""))')
+    if test -n "$move_project_root"; and test -r "$move_project_root/shell/claude.fish"
+        source "$move_project_root/shell/claude.fish"
+    end
+end
+# <<< move-project <<<
