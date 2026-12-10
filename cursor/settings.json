@@ -284,6 +284,7 @@
     "*.tsx": "${capture}.ts",
     "tsconfig.json": "tsconfig.*.json",
     "package.json": "package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lockb",
+    "Cargo.toml": "Cargo.lock",
     "*.sqlite": "${capture}.${extname}-*",
     "*.db": "${capture}.${extname}-*",
     "*.sqlite3": "${capture}.${extname}-*",
@@ -473,8 +474,6 @@
   // Extensions
   "extensions.gallery.serviceUrl": "https://marketplace.visualstudio.com/_apis/public/gallery",
   "extensions.ignoreRecommendations": true,
-  // Cursor
-  "cursor.composer.shouldChimeAfterChatFinishes": true,
   "cursor.composer.shouldShowMarkdownHoverParticipantActions2": true,
   "cursor.composer.usageSummaryDisplay": "always",
   "cursor.cpp.disabledLanguages": [],
@@ -656,5 +655,8 @@
   "php.validate.executablePath": "/opt/homebrew/opt/php@8.3/bin/php",
   "php.validate.enable": false,
   "intelephense.environment.phpVersion": "8.3.0",
-  "extensions.autoCheckUpdates": false
+  "cursor.worktreeMaxCount": 5,
+  "cursor.worktreesGlobalMaxSizeGb": 20,
+  "cursor.composer.codeBlockWordWrap": true,
+  "cursor.composer.shouldChimeAfterChatFinishes": true
 }
