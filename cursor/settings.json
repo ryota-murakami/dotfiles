@@ -658,5 +658,6 @@
   "cursor.worktreeMaxCount": 5,
   "cursor.worktreesGlobalMaxSizeGb": 20,
   "cursor.composer.codeBlockWordWrap": true,
-  "cursor.composer.shouldChimeAfterChatFinishes": true
+  "cursor.composer.shouldChimeAfterChatFinishes": true,
+  "editor.wordWrapColumn": 120
 }
