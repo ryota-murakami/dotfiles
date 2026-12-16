@@ -138,10 +138,9 @@ Available skills:
 
 - [agent-home-cleanup](skills/agent-home-cleanup/SKILL.md)
 - [apollousa](skills/apollousa/SKILL.md)
-- [ci-hardening](skills/ci-hardening/SKILL.md)
+- [ci-setup](skills/ci-setup/SKILL.md)
 - [coderabbit-resolver](skills/coderabbit-resolver/SKILL.md)
 - [electron-release](skills/electron-release/SKILL.md)
-- [github-actions-pnpm-ci](skills/github-actions-pnpm-ci/SKILL.md)
 - [laststance-publish-skill](skills/laststance-publish-skill/SKILL.md)
 - [load](skills/load/SKILL.md)
 - [oss-repo-setup](skills/oss-repo-setup/SKILL.md)

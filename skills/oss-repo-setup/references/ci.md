@@ -31,7 +31,7 @@ Requirements in `package.json`: `"packageManager": "pnpm@<ver>+sha512.<hash>"` (
 
 ## No Dependabot
 
-Do not add `.github/dependabot.yml`. If one exists, delete it in its own commit (`ci: remove Dependabot config`). The `ci-hardening` and `github-actions-pnpm-ci` skills ship a Dependabot asset — skip that part when combining them with this skill.
+Do not add `.github/dependabot.yml`. If one exists, delete it in its own commit (`ci: remove Dependabot config`). The `ci-setup` skill ships a Dependabot asset — skip that part when combining it with this skill.
 
 ## Secrets
 

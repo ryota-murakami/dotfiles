@@ -7,6 +7,7 @@ updates:
       day: monday
       time: '08:00'
       timezone: Asia/Tokyo
+    open-pull-requests-limit: 5
     groups:
       production-dependencies:
         dependency-type: production
@@ -20,3 +21,8 @@ updates:
       day: monday
       time: '08:30'
       timezone: Asia/Tokyo
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - '*'
