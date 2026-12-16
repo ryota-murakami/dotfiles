@@ -181,8 +181,6 @@ brew "openjdk@17"
 brew "osv-scanner"
 # PDF processor written in Go
 brew "pdfcpu"
-# Execute binaries from Python packages in isolated environments
-brew "pipx"
 # Package compiler and linker metadata toolkit
 brew "pkgconf"
 # PNG image optimizing utility
