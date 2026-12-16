@@ -63,3 +63,6 @@ print(next((p["installPath"] for p in json.load(sys.stdin)
     end
 end
 # <<< move-project <<<
+
+# conf.d より後に評価されるこの位置で最終順序を固定する
+source "$HOME/.vite-plus/env.fish"
