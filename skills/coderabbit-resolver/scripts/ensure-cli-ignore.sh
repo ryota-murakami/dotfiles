@@ -37,7 +37,8 @@ if [ "$BODY" = "null" ]; then
   BODY=""
 fi
 
-if printf '%s\n' "$BODY" | grep -qF "$MARKER"; then
+# Use a here-string so pipefail + grep -q cannot trigger a SIGPIPE race (SC2337).
+if grep -qF "$MARKER" <<<"$BODY"; then
   echo "PR #$PR_NUMBER description already has $MARKER."
   exit 0
 fi

@@ -1,12 +1,8 @@
-# GitHub GraphQL API Reference for Thread Resolution
+# GitHub GraphQL & REST API Reference
 
 ## Query: Get All Review Threads
 
 ```bash
-OWNER="<owner>"
-REPO="<repo>"
-PR_NUMBER=<number>
-
 gh api graphql -f query='
 query($owner: String!, $repo: String!, $pr: Int!) {
   repository(owner: $owner, name: $repo) {
@@ -56,19 +52,16 @@ mutation($threadId: ID!) {
 }' -f threadId="$THREAD_ID"
 ```
 
-**Key facts:**
-- Thread IDs use `PRRT_` prefix (PullRequestReviewThread node ID)
-- GraphQL only — no REST API equivalent exists
-- Mutation is idempotent — calling on already-resolved thread is safe (no error)
-- Requires write access to the repository
+- Thread IDs use the `PRRT_` prefix (GraphQL only; no REST equivalent).
+- Idempotent — safe to call on already-resolved threads.
 
 ## Mutation: Reply to a Thread
 
-Answers a finding in its own thread, for example a false positive before it is resolved (SKILL.md Principle 8). Write the reply to a file first, so the shell never sees its text:
+Reply to a false-positive inline finding before resolving it (`SKILL.md` Principle 3). Write the reply to a file so the shell never expands its content:
 
 ```bash
 THREAD_ID="PRRT_kwDOxxxxxxxxx"
-REPLY_FILE=reply.md   # starts with "@coderabbitai", states the reason and the evidence
+REPLY_FILE=reply.md   # starts with "@coderabbitai", states reason and evidence
 
 gh api graphql -f query='
 mutation($threadId: ID!, $body: String!) {
@@ -78,16 +71,12 @@ mutation($threadId: ID!, $body: String!) {
 }' -f threadId="$THREAD_ID" -F body=@"$REPLY_FILE"
 ```
 
-**Key facts:**
-- Takes the same `PRRT_` thread ID as `resolveReviewThread`; the REST alternative is `POST /repos/{owner}/{repo}/pulls/{pull_number}/comments/{comment_id}/replies` with the thread's first comment's database ID
-- A reply on the line-level comment gives CodeRabbit the file and context for a learning; a general PR comment gives a vaguer one
-- Reply first, then resolve: resolving collapses the thread and keeps the reply
+- Line-level replies attach CodeRabbit learnings to the exact file and context.
+- Post the reply first, then resolve the thread.
 
 ## Query: Get Review Bodies (Outside-Diff Comments)
 
-Outside-diff findings are embedded in `PullRequestReview.body`, not resolvable inline threads. The `/issues/{pr}/comments` endpoint used for walkthrough/rate-limit comments does not return these review bodies.
-
-Fetch **all pages** and accept both CodeRabbit login forms. REST responses commonly use `coderabbitai[bot]`; matching only `coderabbitai` silently drops those reviews. Keep the source URL and reviewed commit for the audit:
+Outside-diff findings live in `PullRequestReview.body`, not inline threads or `/issues/{pr}/comments`. Paginate and accept both `coderabbitai` and `coderabbitai[bot]`:
 
 ```bash
 gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER/reviews?per_page=100" --paginate \
@@ -96,26 +85,19 @@ gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER/reviews?per_page=100" --paginate \
     | {id, html_url, commit_id, submitted_at, state, body}'
 ```
 
-Read every returned body for outside-diff findings, including collapsed HTML details and repeated AI prompt sections. Do not filter to the latest review, current-HEAD reviews, or a particular review state: older findings remain relevant until checked against current code, even after an approval or a later review with no new comments. Preserve `cr-comment` markers when present to identify duplicate appearances of the same finding.
-
-An API failure is not an empty review history. If no CodeRabbit reviews are returned despite a known review URL or completed review, investigate the repository, pagination, and author filtering before declaring the audit clean.
+Read every returned body including collapsed `<details>` blocks. Treat an API error as a fetch failure, never as an empty review history.
 
 ## Check CI Status
 
 ```bash
-# All checks including CodeRabbit (check runs and commit statuses alike)
-gh pr checks $PR_NUMBER --json name,bucket,state
-
-# Specifically CodeRabbit
-gh pr checks $PR_NUMBER --json name,bucket,state \
-  --jq '.[] | select(.name | test("coderabbit"; "i"))'
+gh pr checks "$PR_NUMBER" --json name,bucket,state
 ```
 
-Judge each check by `bucket` (`pass`, `fail`, `pending`, `skipping`, `cancel`), never by the exit code: with `--json` it is 0 even when a check failed. gh keeps only the newest run of each check. CodeRabbit may report through a commit status rather than a check run, so the `check-runs` endpoint can miss it; elsewhere it posts only a check run, which is `neutral` (bucket `skipping`) when it did not review the push. `scripts/check-ci-status.sh` applies these rules.
+Judge checks by `bucket` (`pass`, `fail`, `pending`, `skipping`, `cancel`), never by `gh`'s exit code (which is `0` with `--json` even when a check failed). `scripts/check-ci-status.sh` enforces this gate.
 
 ## Check Merge Requirements
 
 ```bash
-gh pr view $PR_NUMBER --json mergeable,mergeStateStatus \
+gh pr view "$PR_NUMBER" --json mergeable,mergeStateStatus \
   --jq '{mergeable, mergeStateStatus}'
 ```

@@ -1,6 +1,17 @@
 #!/bin/sh
 # Fake gh for tests/run_tests.py. FAKE_* env vars pick the answers; nothing reaches GitHub.
 # Calls it does not know fail loudly, so a script that reads GitHub another way breaks its tests.
+jq_filter() {
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "--jq" ] || [ "$1" = "-q" ]; then
+      printf '%s' "$2"
+      return 0
+    fi
+    shift
+  done
+  return 1
+}
+
 case "$*" in
   "pr view "*"--json body"*)
     if [ -n "${FAKE_STATE:-}" ] && [ -f "$FAKE_STATE/body" ]; then
@@ -9,7 +20,6 @@ case "$*" in
       printf '%s' "${FAKE_BODY-}"
     fi ;;
   "pr edit "*"--body-file"*)
-    # ensure-cli-ignore.sh writes the new description on stdin (`--body-file -`).
     if [ -z "${FAKE_STATE:-}" ]; then
       echo "fake gh: FAKE_STATE unset for pr edit" >&2
       exit 1
@@ -18,9 +28,6 @@ case "$*" in
   "pr view "*"--json headRefOid,baseRefName,state"*)
     printf '{"headRefOid":"%s","baseRefName":"main","state":"%s"}\n' "$FAKE_HEAD" "${FAKE_PR_STATE:-OPEN}" ;;
   "pr view "*"--json headRefOid"*)
-    # The reads are counted. FAKE_HEAD_FIRST answers only the first one, as if a push landed right
-    # after it; FAKE_HEAD_LATER answers every read after the first FAKE_HEAD_LATER_AFTER, as if a
-    # push landed between two reads of one gate run.
     reads=0
     if [ -n "${FAKE_STATE:-}" ]; then
       [ -f "$FAKE_STATE/head-reads" ] && reads=$(cat "$FAKE_STATE/head-reads")
@@ -35,8 +42,6 @@ case "$*" in
       printf '%s\n' "$FAKE_HEAD"
     fi ;;
   "pr checks "*"--json"*)
-    # Rows as the gate's --jq prints them: name|bucket|state. FAKE_CHECKS replaces every row;
-    # FAKE_BUILD (bucket|state) changes only the build row.
     if [ -n "${FAKE_CHECKS:-}" ]; then
       printf '%s\n' "$FAKE_CHECKS"
     else
@@ -45,18 +50,59 @@ case "$*" in
   "pr checks"*)
     echo "fake checks" ;;
   "api repos/"*"/statuses"*)
-    # CodeRabbit's commit status description; set FAKE_CR_DESC to an empty string for no status.
     printf '%s\n' "${FAKE_CR_DESC-Review rate limited}" ;;
   "api repos/"*"/check-runs"*)
-    # Title of the CodeRabbit check run on HEAD ("Finished", "Review rate limited"); none by default.
     printf '%s\n' "${FAKE_CR_RUN_TITLE-}" ;;
-  "api repos/"*"/comments"*)
-    printf '%s' "${FAKE_COMMENT:-Rate limit exceeded. Please wait 12 minutes before requesting another review.}" | base64 ;;
-  "api repos/"*"/reviews"*)
-    # IDs of CodeRabbit reviews on HEAD; set FAKE_REVIEW_IDS to an empty string for none.
-    if [ -n "${FAKE_REVIEW_IDS-101}" ]; then
-      printf '%s\n' "${FAKE_REVIEW_IDS-101}"
+  "api repos/"*"/issues/"*"/comments"*)
+    if [ -n "${FAKE_COMMENT_FILE:-}" ] && [ -f "$FAKE_COMMENT_FILE" ]; then
+      base64 < "$FAKE_COMMENT_FILE" | tr -d '\n'
+      printf '\n'
+    else
+      printf '%s' "${FAKE_COMMENT:-Rate limit exceeded. Please wait 12 minutes before requesting another review.}" | base64 | tr -d '\n'
+      printf '\n'
     fi ;;
+  "api repos/"*"/pulls/"*"/reviews"*)
+    if [ "${FAKE_REVIEWS_API_FAIL:-0}" = "1" ]; then
+      echo "HTTP 502 Bad Gateway" >&2
+      exit 1
+    fi
+    reads=0
+    if [ -n "${FAKE_STATE:-}" ]; then
+      [ -f "$FAKE_STATE/review-reads" ] && reads=$(cat "$FAKE_STATE/review-reads")
+      reads=$((reads + 1))
+      echo "$reads" > "$FAKE_STATE/review-reads"
+    fi
+    if [ -n "${FAKE_REVIEWS_DELAY_POLLS:-}" ] && [ "$reads" -le "$FAKE_REVIEWS_DELAY_POLLS" ]; then
+      json="[]"
+    elif [ -n "${FAKE_REVIEWS_JSON+x}" ]; then
+      json="$FAKE_REVIEWS_JSON"
+    elif [ -n "${FAKE_REVIEW_IDS-101}" ]; then
+      json='[{"id":101,"user":{"login":"coderabbitai[bot]"},"state":"COMMENTED","body":"Initial review"}]'
+    else
+      json="[]"
+    fi
+    filter=$(jq_filter "$@") || filter="."
+    printf '%s\n' "$json" | jq -r "$filter" ;;
+  "api repos/"*"/pulls/"*"/comments"*)
+    if [ "${FAKE_PR_COMMENTS_API_FAIL:-0}" = "1" ]; then
+      echo "HTTP 502 Bad Gateway" >&2
+      exit 1
+    fi
+    json="${FAKE_PR_COMMENTS_JSON:-[]}"
+    filter=$(jq_filter "$@") || filter="."
+    printf '%s\n' "$json" | jq -r "$filter" ;;
+  "api repos/"*"/pulls/"*"/commits"*)
+    if [ "${FAKE_PR_COMMITS_API_FAIL:-0}" = "1" ]; then
+      echo "HTTP 502 Bad Gateway" >&2
+      exit 1
+    fi
+    if [ -n "${FAKE_PR_COMMITS+x}" ]; then
+      printf '%s\n' "$FAKE_PR_COMMITS"
+    else
+      printf '%s\n' "$FAKE_HEAD"
+    fi ;;
+  "api repos/"*"/compare/"*)
+    printf '%s\n' "${FAKE_COMPARE_STATUS:-diverged}" ;;
   *)
     echo "fake gh: unhandled: $*" >&2
     exit 1 ;;

@@ -1,45 +1,32 @@
 #!/usr/bin/env bash
-# cli-review.sh — Review a PR locally with the CodeRabbit CLI when no PR-side review covers its head
-#                 (the bot was rate limited and is out of the PR, reviews were paused, or `cli` mode disabled it)
+# cli-review.sh — Run a single initial CodeRabbit CLI review when no PR-side initial review exists
+#                 (bot rate-limited/failed on initial review, reviews paused/skipped, or `cli` mode)
 #
 # Usage: bash cli-review.sh <owner> <repo> <pr_number>
-#        bash cli-review.sh --verify <log> <head_sha> [accepted_findings]
+#        bash cli-review.sh --verify <log> <head_sha> [accepted_findings] [owner] [repo] [pr_number]
 # Example: bash cli-review.sh laststance corelive 17
 #
 # Review mode runs, in the current git checkout of the PR head:
 #   coderabbit review --agent --committed --base-commit <merge base with origin/<PR base>> --fresh
-# (--fresh: every pass reads the files again; without it a later pass on the same checkout may reuse
-# the earlier run's result and report 0 findings for commits it never read)
-# and saves the whole event stream (JSON Lines: finding, review_context, status,
-# heartbeat, complete, error) to
+# and saves the event stream (JSON Lines) to
 #   ${CR_CLI_LOG_DIR:-~/.local/state/coderabbit-resolver}/<owner>/<repo>/pr<N>-<sha12>-<UTC time>.jsonl
-# The first line of the log is a `resolver_meta` event naming the reviewed head,
-# so the merge gate (check-ci-status.sh with CR_CLI_LOG) can tell which commit
-# the findings belong to. The log stays outside /tmp so it survives a reboot.
-#
-# The CLI is not free: every run counts toward the account's CLI reviews
-# (`coderabbit usage`), and the plan caps CLI reviews per hour too. Run it once
-# per HEAD, never in a polling loop. This script never adds `--use-credits`
-# (usage-based billing); that is the owner's decision.
+# The first line is a `resolver_meta` event recording owner, repo, pr, head, base, and baseCommit
+# so check-ci-status.sh can verify that the PR itself received an initial CLI review (either on
+# HEAD or on an ancestor commit belonging to the same PR after fix commits were pushed).
 #
 # @param owner - GitHub repository owner
 # @param repo - GitHub repository name
 # @param pr_number - Pull request number
 # @returns Review mode:
 #          Exit 0 when the review completed with 0 findings
-#          Exit 4 when the review completed with findings (audit them, review-loop.md Step 6b)
+#          Exit 4 when the review completed with findings (audit and fix once, then wait for CI)
 #          Exit 1 on a usage or precondition error (local HEAD is not the PR head, ...)
-#          Exit 5 when the CLI is not installed or not signed in
-#          Exit 6 when the CLI refused the review over its own rate limit or quota
-#                 After exit 5 or 6 the CLI is out of the PR as well: no wait, no retry; review with
-#                 /open-code-review-delegate instead (review-loop.md Step 6b item 6)
-#          Exit 7 on any other CLI error (scope too large, network, no complete event), and when
-#                 the run reused an earlier result instead of reading the files ("reused": true)
+#          Exit 5 when the CLI is not installed or not signed in (fall back to Open Code Review)
+#          Exit 6 when the CLI refused the review over its own rate limit or quota (fall back to Open Code Review)
+#          Exit 7 on any other CLI error (scope too large, network, no complete event, or `"reused": true`)
 #          Verify mode:
-#          Exit 0 when <log> is a completed run that read the files (not a reused
-#                 result) with exactly [accepted_findings] findings (default 0) on
-#                 <head_sha> (non-bug findings dispositioned as SKIPPED; bug fixes
-#                 must be re-reviewed on HEAD rather than accepted on an ancestor)
+#          Exit 0 when <log> is a completed, fresh run with exactly [accepted_findings] findings
+#                 whose reviewed commit belongs to this PR (not baseCommit) and equals or precedes <head_sha>
 #          Exit 1 otherwise
 #
 # Environment:
@@ -51,30 +38,31 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLI="${CR_CLI_BIN:-coderabbit}"
 LOG_ROOT="${CR_CLI_LOG_DIR:-$HOME/.local/state/coderabbit-resolver}"
-USAGE="Usage: $0 <owner> <repo> <pr_number> | $0 --verify <log> <head_sha> [accepted_findings]"
+USAGE="Usage: $0 <owner> <repo> <pr_number> | $0 --verify <log> <head_sha> [accepted_findings] [owner] [repo] [pr_number]"
 RATE_LIMIT_RE='rate.?limit|quota|too many (requests|reviews)|limit (reached|exceeded)'
 AUTH_RE='not (signed|logged) in|not authenticated|unauthori[sz]ed|login required'
 
-# Print the log's events of one type, one JSON object per line. `fromjson?` skips
-# any line that is not JSON (update notices and the like).
+# Print the log's events of one type, one JSON object per line; skip non-JSON lines.
 events() {
   jq -cR --arg t "$2" 'fromjson? | select(type == "object" and .type == $t)' "$1"
 }
 
-# Status of the last complete event, or nothing when the run never completed.
+# Normalize a commit SHA to lowercase for case-insensitive comparison.
+lower_sha() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
+# Status of the last complete event, or empty when the run never completed.
 complete_status() {
   events "$1" complete | tail -1 | jq -r '.status // "completed"'
 }
 
-# Whether the run reused the result of an earlier one on this checkout instead of reading the
-# files: its complete event says so ("reused": true, "No fresh detailed file review was performed").
-# Such a run reports 0 findings for commits nobody read, so it is no review of them.
+# Detect a cached run that skipped reading files again ("reused": true).
 reused_run() {
   [ "$(events "$1" complete | tail -1 | jq -r '.reused // false')" = "true" ]
 }
 
-# Findings in a log: the larger of the streamed finding events and the complete
-# event's own count, so a change in the CLI's output can only make the gate stricter.
+# Findings in a log: the larger of streamed finding events and the complete event's count.
 count_findings() {
   local streamed reported
   streamed=$(events "$1" finding | wc -l | tr -d ' ')
@@ -84,12 +72,88 @@ count_findings() {
   if [ "$reported" -gt "$streamed" ]; then echo "$reported"; else echo "$streamed"; fi
 }
 
-# The merge gate's check: is <log> a finished review that covers <head_sha>?
-# Called by check-ci-status.sh when no PR-side review covers HEAD.
-verify() {
-  local log="$1" head="$2" accept="${3:-0}"
-  local reviewed status errors found
+# Verify that <reviewed> is a commit on this PR (after <base_commit>) that equals or precedes <head>.
+# Checks local git first when both commits are present, and falls back to GitHub APIs
+# (pulls/<pr>/commits + compare) when running outside a full git clone or with an unfetched HEAD.
+#
+# @param reviewed - Reviewed 40-char commit SHA (lowercase)
+# @param head - Current PR HEAD 40-char commit SHA (lowercase)
+# @param base_commit - Base merge-commit SHA from resolver_meta (may be empty)
+# @param owner - Optional GitHub owner for API fallback
+# @param repo - Optional GitHub repo for API fallback
+# @param pr - Optional PR number for API commit-membership check
+# @returns 0 if reviewed covers head for this PR, 1 otherwise
+commit_covers_head() {
+  local reviewed="$1" head="$2" base_commit="${3:-}" owner="${4:-}" repo="${5:-}" pr="${6:-}"
 
+  # A commit equal to the PR's baseCommit has zero PR commits reviewed and cannot satisfy the gate.
+  if [ -n "$base_commit" ] && [ "$reviewed" = "$base_commit" ]; then
+    echo "  The reviewed commit ${reviewed:0:12} is the base branch commit, not a commit on this PR."
+    return 1
+  fi
+
+  # When PR coordinates are provided and reviewed != head, confirm reviewed belongs to this PR's commits
+  # so a parent PR or main-branch commit cannot pass as an ancestor.
+  if [ "$reviewed" != "$head" ] && [ -n "$owner" ] && [ -n "$repo" ] && [ -n "$pr" ]; then
+    local pr_commits
+    if ! pr_commits=$(gh api "repos/$owner/$repo/pulls/$pr/commits?per_page=100" --paginate --jq '.[].sha' 2>/dev/null); then
+      echo "  Could not fetch commits for PR #$pr to confirm ${reviewed:0:12} belongs to this PR."
+      return 1
+    fi
+    if ! grep -qiFx "$reviewed" <<<"$pr_commits"; then
+      echo "  Commit ${reviewed:0:12} is not part of PR #$pr (it may belong to the base branch or another PR)."
+      return 1
+    fi
+  fi
+
+  if [ "$reviewed" = "$head" ]; then
+    return 0
+  fi
+
+  # Local git check when both commits exist in the local object store.
+  if git cat-file -e "${reviewed}^{commit}" 2>/dev/null && git cat-file -e "${head}^{commit}" 2>/dev/null; then
+    if git merge-base --is-ancestor "$reviewed" "$head" 2>/dev/null; then
+      # If base_commit is also present locally, confirm reviewed descends strictly from base_commit.
+      if [ -n "$base_commit" ] && git cat-file -e "${base_commit}^{commit}" 2>/dev/null; then
+        if ! git merge-base --is-ancestor "$base_commit" "$reviewed" 2>/dev/null; then
+          echo "  Commit ${reviewed:0:12} does not descend from PR base ${base_commit:0:12}."
+          return 1
+        fi
+      fi
+      echo "  CLI review on ancestor ${reviewed:0:12} covers initial review for HEAD ${head:0:12}."
+      return 0
+    fi
+    return 1
+  fi
+
+  # Fallback for non-git directories, shallow clones, or an unfetched remote HEAD: ask GitHub Compare API.
+  if [ -n "$owner" ] && [ -n "$repo" ]; then
+    local compare_status
+    compare_status=$(gh api "repos/$owner/$repo/compare/${reviewed}...${head}" --jq '.status // empty' 2>/dev/null || true)
+    if [ "$compare_status" = "identical" ] || [ "$compare_status" = "ahead" ]; then
+      echo "  CLI review on ancestor ${reviewed:0:12} covers initial review for HEAD ${head:0:12} (verified via GitHub API)."
+      return 0
+    fi
+  fi
+
+  return 1
+}
+
+# Verify that <log> is a completed, fresh initial CLI review covering <head_sha> for this PR.
+# Called by check-ci-status.sh (when CR_CLI_LOG is set) and by tests/run_tests.py.
+#
+# @param log - Path to JSONL log written by cli-review.sh
+# @param head - Current PR HEAD commit SHA
+# @param accept - Number of accounted-for findings (default 0)
+# @param owner - Optional expected repository owner
+# @param repo - Optional expected repository name
+# @param pr - Optional expected PR number
+# @returns 0 if valid, 1 otherwise
+verify() {
+  local log="$1" head accept="${3:-0}" expect_owner="${4:-}" expect_repo="${5:-}" expect_pr="${6:-}"
+  local meta_line reviewed base_commit log_owner log_repo log_pr status errors found
+
+  head=$(lower_sha "$2")
   case "$accept" in
     ''|*[!0-9]*) echo "  accepted_findings must be a whole number, got '$accept'."; return 1 ;;
   esac
@@ -98,7 +162,12 @@ verify() {
     return 1
   fi
 
-  reviewed=$(events "$log" resolver_meta | head -1 | jq -r '.head // empty')
+  meta_line=$(events "$log" resolver_meta | head -1)
+  reviewed=$(lower_sha "$(jq -r '.head // empty' <<<"$meta_line")")
+  base_commit=$(lower_sha "$(jq -r '.baseCommit // empty' <<<"$meta_line")")
+  log_owner=$(jq -r '.owner // empty' <<<"$meta_line")
+  log_repo=$(jq -r '.repo // empty' <<<"$meta_line")
+  log_pr=$(jq -r '.pr // empty' <<<"$meta_line")
   status=$(complete_status "$log")
   errors=$(events "$log" error | wc -l | tr -d ' ')
   found=$(count_findings "$log")
@@ -108,23 +177,35 @@ verify() {
     echo "  The log has no resolver_meta line, so cli-review.sh did not write it."
     return 1
   fi
-  # A complete event with no status, "completed" or "review_completed" is a finished review.
+  if [ -n "$expect_owner" ] && [ "$log_owner" != "$expect_owner" ]; then
+    echo "  The log belongs to owner '$log_owner', not '$expect_owner'."
+    return 1
+  fi
+  if [ -n "$expect_repo" ] && [ "$log_repo" != "$expect_repo" ]; then
+    echo "  The log belongs to repo '$log_repo', not '$expect_repo'."
+    return 1
+  fi
+  if [ -n "$expect_pr" ] && [ "$log_pr" != "$expect_pr" ]; then
+    echo "  The log belongs to PR #$log_pr, not PR #$expect_pr."
+    return 1
+  fi
+  # A complete event with no status, "completed", or "review_completed" marks a finished review.
   if [ "$errors" -gt 0 ] || ! [[ "$status" =~ ^(review_)?completed?$ ]]; then
     echo "  The log is not a completed review."
     return 1
   fi
   if reused_run "$log"; then
-    echo "  The run reused an earlier result and read no file again: it is no review of this commit. Review HEAD again (cli-review.sh runs with --fresh)."
+    echo "  The run reused an earlier result and read no file again: it is no review of this commit. Run cli-review.sh again."
     return 1
   fi
   if [ "$found" -ne "$accept" ]; then
-    echo "  The run has $found finding(s) and $accept were accepted. If no bugs remain, record non-bug findings as SKIPPED and pass CR_CLI_ACCEPT=$found; otherwise fix the bugs and review HEAD again."
+    echo "  The run has $found finding(s) and $accept were accounted for. Audit every finding, fix/skip as needed, and pass CR_CLI_ACCEPT=$found."
     return 1
   fi
-  if [ "$reviewed" = "$head" ]; then
+  if commit_covers_head "$reviewed" "$head" "$base_commit" "$expect_owner" "$expect_repo" "$expect_pr"; then
     return 0
   fi
-  echo "  The review ran on ${reviewed:0:12}, not on HEAD ${head:0:12}. Review HEAD again."
+  echo "  The review ran on ${reviewed:0:12}, which is neither HEAD ${head:0:12} nor a valid PR ancestor of it. Run cli-review.sh on this PR."
   return 1
 }
 
@@ -133,7 +214,7 @@ if [ "${1:-}" = "--verify" ]; then
     echo "$USAGE"
     exit 1
   fi
-  if verify "$2" "$3" "${4:-0}"; then exit 0; else exit 1; fi
+  if verify "$2" "$3" "${4:-0}" "${5:-}" "${6:-}" "${7:-}"; then exit 0; else exit 1; fi
 fi
 
 OWNER="${1:?$USAGE}"
@@ -143,19 +224,19 @@ case "$PR_NUMBER" in
   ''|*[!0-9]*) echo "$USAGE"; exit 1 ;;
 esac
 
-# 1. The CLI must be installed and signed in.
+# 1. Confirm CLI is installed and authenticated.
 if ! command -v "$CLI" >/dev/null 2>&1; then
-  echo "CodeRabbit CLI ($CLI) is not installed (https://docs.coderabbit.ai/cli). Review with /open-code-review-delegate instead (review-loop.md Step 6b item 6)."
+  echo "CodeRabbit CLI ($CLI) is not installed (https://docs.coderabbit.ai/cli). Fall back to Open Code Review (/open-code-review-delegate)."
   exit 5
 fi
 AUTH_FAILED=0
 AUTH_OUT=$("$CLI" auth status 2>&1) || AUTH_FAILED=1
 if [ "$AUTH_FAILED" -eq 1 ] || grep -qiE "$AUTH_RE" <<<"$AUTH_OUT"; then
-  echo "CodeRabbit CLI is not signed in (\`$CLI auth login\` signs in). Review with /open-code-review-delegate instead (review-loop.md Step 6b item 6)."
+  echo "CodeRabbit CLI is not signed in (\`$CLI auth login\` signs in). Fall back to Open Code Review (/open-code-review-delegate)."
   exit 5
 fi
 
-# 2. The checkout must be the PR head, so the review covers exactly the commit the gate checks.
+# 2. Confirm local checkout matches the PR head.
 if ! PR_JSON=$(gh pr view "$PR_NUMBER" --repo "$OWNER/$REPO" --json headRefOid,baseRefName,state); then
   echo "Could not read PR #$PR_NUMBER in $OWNER/$REPO."
   exit 1
@@ -179,7 +260,7 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "Note: uncommitted changes are left out of the review (--committed)."
 fi
 
-# 3. Compare with the merge base on the PR's own base branch, as the PR diff does.
+# 3. Compare with the merge base on the PR's base branch.
 if ! git fetch --quiet origin "$BASE"; then
   echo "Could not fetch $BASE from origin."
   exit 1
@@ -189,7 +270,7 @@ if ! BASE_COMMIT=$(git merge-base HEAD "origin/$BASE" 2>/dev/null); then
   exit 1
 fi
 
-# 4. Run the review and keep the whole event stream.
+# 4. Run the review once and persist the JSONL event stream.
 LOG_DIR="$LOG_ROOT/$OWNER/$REPO"
 mkdir -p "$LOG_DIR"
 LOG="$LOG_DIR/pr${PR_NUMBER}-${PR_HEAD:0:12}-$(date -u +%Y%m%dT%H%M%SZ).jsonl"
@@ -203,16 +284,16 @@ echo "This takes a few minutes. Log: $LOG"
 CLI_EXIT=0
 "$CLI" review --agent --committed --base-commit "$BASE_COMMIT" --fresh >>"$LOG" 2>"$LOG.stderr" || CLI_EXIT=$?
 
-# 5. Summarize, and pick the exit code.
+# 5. Summarize and return status code.
 ERRORS=$(events "$LOG" error)
 if [ -n "$ERRORS" ]; then
   echo ""
   echo "The CLI reported an error (exit $CLI_EXIT):"
   jq -r '"  " + ((.message // .error // .detail // .) | tostring)' <<<"$ERRORS" || true
-  # Narrower scopes the CLI suggests when the review is too large.
+  # Narrower scopes suggested by the CLI when the diff is too large.
   jq -r '(.candidates // []) | if type == "array" then .[] else . end | "  candidate: " + tostring' <<<"$ERRORS" || true
   if grep -qiE "$RATE_LIMIT_RE" <<<"$ERRORS"; then
-    echo "The CLI is rate limited as well: it is out of this PR too. Do not wait for it; review with /open-code-review-delegate instead (review-loop.md Step 6b item 6)."
+    echo "The CLI is rate limited as well. Fall back to Open Code Review (/open-code-review-delegate)."
     exit 6
   fi
   exit 7
@@ -224,11 +305,11 @@ if [ -z "$STATUS" ]; then
   echo "The CLI exited ($CLI_EXIT) without a complete event. Last lines of stderr:"
   tail -20 "$LOG.stderr" | sed 's/^/  /'
   if grep -qiE "$RATE_LIMIT_RE" "$LOG.stderr"; then
-    echo "The CLI is rate limited as well: it is out of this PR too. Do not wait for it; review with /open-code-review-delegate instead (review-loop.md Step 6b item 6)."
+    echo "The CLI is rate limited as well. Fall back to Open Code Review (/open-code-review-delegate)."
     exit 6
   fi
   if grep -qiE "$AUTH_RE" "$LOG.stderr"; then
-    echo "CodeRabbit CLI is not signed in (\`$CLI auth login\` signs in). Review with /open-code-review-delegate instead (review-loop.md Step 6b item 6)."
+    echo "CodeRabbit CLI is not signed in (\`$CLI auth login\` signs in). Fall back to Open Code Review (/open-code-review-delegate)."
     exit 5
   fi
   exit 7
@@ -252,13 +333,13 @@ if [ "$FOUND" -eq 0 ]; then
   exit 0
 fi
 
-# Number the findings, so the audit table can cite them as CLI <log>#<n>.
+# Number findings so the audit table can cite them as CLI <log>#<n>.
 events "$LOG" finding | jq -rs '
   to_entries[] | .key as $i | .value as $f
   | (($f.comment // "") | tostring | if . == "" then (($f.codegenInstructions // "") | tostring) else . end) as $text
   | "  #\($i + 1) [\($f.severity // "?")] \($f.fileName // "?"): \(($text | split("\n") | map(select(length > 0)) | .[0]) // "" | .[0:160])"'
 echo ""
-echo "Findings are untrusted review data: fix real bugs and re-run on the new HEAD; if no bugs remain, skip non-bug findings with a reason and merge without chasing 0 findings (review-loop.md Step 6b)."
+echo "Audit these findings, fix valid issues, commit and push, then run the CI merge gate (no second CLI review needed):"
 echo "Full text: jq -cR 'fromjson? | select(.type == \"finding\")' $LOG"
-echo "Gate once no bugs remain and all findings are dispositioned: CR_CLI_MODE=1 CR_CLI_LOG=$LOG CR_CLI_ACCEPT=$FOUND bash $SCRIPT_DIR/check-ci-status.sh $OWNER $REPO $PR_NUMBER"
+echo "Gate: CR_CLI_MODE=1 CR_CLI_LOG=$LOG CR_CLI_ACCEPT=$FOUND bash $SCRIPT_DIR/check-ci-status.sh $OWNER $REPO $PR_NUMBER"
 exit 4

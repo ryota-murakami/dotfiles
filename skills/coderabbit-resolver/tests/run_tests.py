@@ -1,5 +1,6 @@
-"""Tests for scripts/cli-review.sh, scripts/check-ci-status.sh (its CR_CLI_LOG and CR_OCR_SHA branches, review layers
-and CI verdict), and scripts/ensure-cli-ignore.sh.
+"""Tests for scripts/cli-review.sh, scripts/check-ci-status.sh (incremental-review-OFF
+merge gate, CR_WAIT_INITIAL_REVIEW, CR_CLI_LOG, CR_CLI_MODE, CR_OCR_SHA, review jq filter,
+API error resilience, and CI verdict), and scripts/ensure-cli-ignore.sh.
 
 Run from anywhere: python3 tests/run_tests.py
 The fakes in tests/bin stand in for gh and the CodeRabbit CLI, and a throwaway git repo
@@ -38,16 +39,19 @@ def commit(name):
     return git("rev-parse", "HEAD")
 
 
-# A PR checkout: PARENT then HEAD on main, with origin pointing at itself so `git fetch origin main` works.
+# History: PR_BASE (on origin/main) -> INITIAL_COMMIT (PR first commit) -> HEAD (fix commit) -> NEWHEAD.
 os.makedirs(REPO)
 os.makedirs(FIX)
 git("init", "-q")
 git("checkout", "-q", "-b", "main")
-PARENT = commit("a.txt")
-HEAD = commit("b.txt")
+PR_BASE = commit("base.txt")
 git("remote", "add", "origin", REPO)
 git("fetch", "-q", "origin")
-OTHER = "a" * 40  # a commit that is neither HEAD nor in its history
+git("checkout", "-q", "-b", "feat")
+INITIAL_COMMIT = commit("feature.txt")
+HEAD = commit("fix.txt")
+NEWHEAD = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "follow-up fix")
+OTHER = "a" * 40  # unrelated commit outside PR history
 
 
 def fixture(name, lines):
@@ -58,8 +62,8 @@ def fixture(name, lines):
     return path
 
 
-def meta(head):
-    return {"type": "resolver_meta", "owner": "o", "repo": "r", "pr": 1, "head": head, "base": "main", "baseCommit": PARENT}
+def meta(head, pr=1, base_commit=PR_BASE, owner="o", repo="r"):
+    return {"type": "resolver_meta", "owner": owner, "repo": repo, "pr": pr, "head": head, "base": "main", "baseCommit": base_commit}
 
 
 def finding(i, sev="minor"):
@@ -76,10 +80,12 @@ F2 = fixture("f2.jsonl", [meta(HEAD), finding(1, "major"), finding(2), done(2)])
 ERR = fixture("err.jsonl", [meta(HEAD), {"type": "error", "message": "Rate limit exceeded. Try again in 12 minutes."}])
 NOMETA = fixture("nometa.jsonl", [done(0)])
 MISMATCH = fixture("mismatch.jsonl", [meta(OTHER), done(0)])
-ANCESTOR = fixture("ancestor.jsonl", [meta(PARENT), finding(1), done(1)])
+INITIAL_LOG = fixture("initial-commit.jsonl", [meta(INITIAL_COMMIT), finding(1), done(1)])
+BASE_COMMIT_LOG = fixture("base-commit.jsonl", [meta(PR_BASE), done(0)])
+OTHER_PR_LOG = fixture("other-pr.jsonl", [meta(INITIAL_COMMIT, pr=99), finding(1), done(1)])
+OTHER_REPO_LOG = fixture("other-repo.jsonl", [meta(HEAD, repo="other-repo"), done(0)])
 NOT_ANCESTOR = fixture("notancestor-f1.jsonl", [meta(OTHER), finding(1), done(1)])
 FAILED = fixture("status-other.jsonl", [meta(HEAD), {"type": "complete", "status": "review_failed", "findings": 0}])
-# A later pass that reused the earlier run's result: completed, 0 findings, and no file read again
 REUSED = fixture("reused.jsonl", [meta(HEAD), {"type": "status", "phase": "setting_up"},
                                   {"type": "complete", "status": "review_completed", "findings": 0, "reused": True,
                                    "message": "No fresh detailed file review was performed in this run."}])
@@ -88,6 +94,12 @@ NOSTATUS = fixture("nostatus.jsonl", [meta(HEAD), {"type": "complete"}])
 ARRAY = fixture("array-findings.jsonl", [meta(HEAD), {"type": "complete", "status": "completed", "findings": [{"a": 1}, {"b": 2}]}])
 INCOMPLETE = fixture("incomplete.jsonl", [meta(HEAD), finding(1)])
 EMPTY = fixture("empty.jsonl", [])
+BELOW_NEWHEAD = fixture("below-newhead-f1.jsonl", [meta(HEAD), finding(1), done(1)])
+
+# Large (>200KB) walkthrough comment ending with cooldown text to catch pipefail SIGPIPE regressions.
+BIG_WALKTHROUGH_FILE = os.path.join(FIX, "big-walkthrough.txt")
+with open(BIG_WALKTHROUGH_FILE, "w") as f:
+    f.write("<!-- walkthrough_start -->\n## Walkthrough\n" + ("x" * 210000) + "\nRate limit exceeded: try again in 5 minutes.\n")
 
 
 def run(name, args, expect, env=None, contains=(), absent=(), cwd=REPO):
@@ -95,12 +107,17 @@ def run(name, args, expect, env=None, contains=(), absent=(), cwd=REPO):
     e["PATH"] = os.path.join(T, "bin") + os.pathsep + e["PATH"]
     e["CR_CLI_LOG_DIR"] = LOGS
     e["FAKE_HEAD"] = HEAD
-    for k in ("CR_CLI_LOG", "CR_CLI_ACCEPT", "CR_CLI_MODE", "CR_OCR_SHA", "CR_CLI_BIN", "FAKE_BUILD", "FAKE_CHECKS", "FAKE_CR_DESC",
-              "FAKE_CR_RUN_TITLE", "FAKE_COMMENT", "FAKE_REVIEW_IDS", "FAKE_HEAD_FIRST", "FAKE_HEAD_LATER", "FAKE_HEAD_LATER_AFTER",
-              "FAKE_BODY"):
+    e["FAKE_PR_COMMITS"] = f"{INITIAL_COMMIT}\n{HEAD}"
+    for k in ("CR_CLI_LOG", "CR_CLI_ACCEPT", "CR_CLI_MODE", "CR_OCR_SHA", "CR_WAIT_INITIAL_REVIEW",
+              "CR_POST_GRACE_POLLS", "CR_CLI_BIN", "FAKE_BUILD", "FAKE_CHECKS", "FAKE_CR_DESC",
+              "FAKE_CR_RUN_TITLE", "FAKE_COMMENT", "FAKE_COMMENT_FILE", "FAKE_REVIEW_IDS",
+              "FAKE_REVIEWS_JSON", "FAKE_REVIEWS_API_FAIL", "FAKE_REVIEWS_DELAY_POLLS",
+              "FAKE_PR_COMMENTS_JSON", "FAKE_PR_COMMENTS_API_FAIL", "FAKE_PR_COMMITS_API_FAIL",
+              "FAKE_COMPARE_STATUS", "FAKE_HEAD_FIRST", "FAKE_HEAD_LATER",
+              "FAKE_HEAD_LATER_AFTER", "FAKE_BODY"):
         e.pop(k, None)
-    # The gate polls every second, and each run gets its own state for the fake gh.
     e["CR_CHECK_INTERVAL"] = "1"
+    e["CR_POST_GRACE_POLLS"] = "0"
     e["FAKE_STATE"] = tempfile.mkdtemp(dir=WORK, prefix="state-")
     if env:
         e.update(env)
@@ -134,19 +151,33 @@ CR = os.path.join(S, "cli-review.sh")
 V = [CR, "--verify"]
 FAKE = {"CR_CLI_BIN": FAKE_CLI}
 
-# --verify: the merge gate's view of a log
+# --verify: single-pass initial CLI review accepts HEAD or a PR ancestor commit, never baseCommit or other PRs
 run("verify: 0 findings on HEAD", V + [OK0, HEAD], 0)
-run("verify: 0 findings but 1 accepted", V + [OK0, HEAD, "1"], 1, contains=["has 0 finding(s) and 1 were accepted"])
+run("verify: 0 findings but 1 accepted", V + [OK0, HEAD, "1"], 1, contains=["has 0 finding(s) and 1 were accounted for"])
 run("verify: 2 findings, none accepted", V + [F2, HEAD], 1)
 run("verify: 2 findings, 2 accepted", V + [F2, HEAD, "2"], 0)
 run("verify: error event", V + [ERR, HEAD], 1, contains=["not a completed review"])
 run("verify: no resolver_meta", V + [NOMETA, HEAD], 1, contains=["no resolver_meta"])
-run("verify: reviewed another commit", V + [MISMATCH, HEAD], 1, contains=["Review HEAD again"])
-run("verify: ancestor review is refused even with accepted findings", V + [ANCESTOR, HEAD, "1"], 1, contains=["Review HEAD again"])
-run("verify: ancestor review with its finding unaccepted", V + [ANCESTOR, HEAD, "0"], 1)
-run("verify: accepted finding on a non-ancestor", V + [NOT_ANCESTOR, HEAD, "1"], 1, contains=["Review HEAD again"])
+run("verify: reviewed unrelated commit", V + [MISMATCH, HEAD], 1, contains=["neither HEAD"])
+run("verify: PR initial commit ancestor accepted once findings accounted for", V + [INITIAL_LOG, HEAD, "1", "o", "r", "1"], 0,
+    contains=["covers initial review for HEAD"])
+run("verify: PR initial commit ancestor refused if findings not accounted for", V + [INITIAL_LOG, HEAD, "0", "o", "r", "1"], 1)
+run("verify: base branch commit (baseCommit) refused even though it is an ancestor", V + [BASE_COMMIT_LOG, HEAD, "0", "o", "r", "1"], 1,
+    contains=["base branch commit"])
+run("verify: log from another PR refused", V + [OTHER_PR_LOG, HEAD, "1", "o", "r", "1"], 1,
+    contains=["belongs to PR #99, not PR #1"])
+run("verify: log from another repo refused", V + [OTHER_REPO_LOG, HEAD, "0", "o", "r", "1"], 1,
+    contains=["belongs to repo 'other-repo', not 'r'"])
+run("verify: non-ancestor commit refused even with accepted findings", V + [NOT_ANCESTOR, HEAD, "1"], 1,
+    contains=["neither HEAD"])
+run("verify: non-git directory falls back to GitHub Compare API and accepts PR ancestor",
+    V + [INITIAL_LOG, HEAD, "1", "o", "r", "1"], 0,
+    env={"FAKE_COMPARE_STATUS": "ahead"}, contains=["verified via GitHub API"], cwd=WORK)
+run("verify: non-git directory refuses diverged commit",
+    V + [INITIAL_LOG, HEAD, "1", "o", "r", "1"], 1,
+    env={"FAKE_COMPARE_STATUS": "diverged"}, cwd=WORK)
 run("verify: failed status", V + [FAILED, HEAD], 1, contains=["status=review_failed"])
-run("verify: a run that reused an earlier result is no review", V + [REUSED, HEAD], 1, contains=["reused an earlier result"])
+run("verify: reused run is refused", V + [REUSED, HEAD], 1, contains=["reused an earlier result"])
 run("verify: complete count above streamed findings", V + [REPORTED_MORE, HEAD, "1"], 1, contains=["findings=3"])
 run("verify: complete count honoured", V + [REPORTED_MORE, HEAD, "3"], 0)
 run("verify: complete event without status", V + [NOSTATUS, HEAD], 0)
@@ -158,33 +189,31 @@ run("verify: missing log", V + [os.path.join(FIX, "nope.jsonl"), HEAD], 1)
 run("verify: accept is not a number", V + [OK0, HEAD, "x"], 1, contains=["whole number"])
 run("verify: too few arguments", V + [OK0], 1, contains=["Usage"])
 
-# review mode: preconditions
+# review mode: preconditions & outcomes
 run("review: CLI not installed", [CR, "o", "r", "1"], 5, env={"CR_CLI_BIN": "/nonexistent/coderabbit"},
-    contains=["not installed", "/open-code-review-delegate"], absent=["wait-for-ratelimit"])
+    contains=["not installed", "/open-code-review-delegate"])
 run("review: CLI signed out", [CR, "o", "r", "1"], 5, env={**FAKE, "FAKE_AUTH": "fail"},
-    contains=["auth login", "/open-code-review-delegate"], absent=["wait-for-ratelimit"])
+    contains=["auth login", "/open-code-review-delegate"])
 run("review: PR not open", [CR, "o", "r", "1"], 1, env={**FAKE, "FAKE_PR_STATE": "MERGED"}, contains=["is MERGED"])
 run("review: PR number not numeric", [CR, "o", "r", "abc"], 1, env=FAKE, contains=["Usage"])
 run("review: checkout is not the PR head", [CR, "o", "r", "1"], 1, env={**FAKE, "FAKE_HEAD": OTHER}, contains=["is not the PR head"])
 run("review: no arguments", [CR], 1)
-
-# review mode: outcomes
 run("review: 0 findings", [CR, "o", "r", "1"], 0, env={**FAKE, "FAKE_MODE": "zero"}, contains=["0 finding(s)", "Gate: CR_CLI_MODE=1 CR_CLI_LOG="])
 log = newest_log()
 with open(log) as f:
     first = json.loads(f.readline())
 with open(log + ".stderr") as f:
     stderr = f.read()
-check("review: log starts with resolver_meta for HEAD",
-      first["type"] == "resolver_meta" and first["head"] == HEAD and first["pr"] == 1 and first["base"] == "main", first)
+check("review: log starts with resolver_meta for HEAD and PR_BASE",
+      first["type"] == "resolver_meta" and first["head"] == HEAD and first["baseCommit"] == PR_BASE and first["pr"] == 1, first)
 check("review: CLI ran with --agent --committed --base-commit <merge base> --fresh",
-      f"review --agent --committed --base-commit {HEAD} --fresh" in stderr, stderr)
-run("verify: the 0-finding log it wrote", V + [log, HEAD], 0)
+      f"review --agent --committed --base-commit {PR_BASE} --fresh" in stderr, stderr)
+run("verify: the 0-finding log it wrote", V + [log, HEAD, "0", "o", "r", "1"], 0)
 run("review: 2 findings", [CR, "o", "r", "1"], 4, env={**FAKE, "FAKE_MODE": "findings"},
     contains=["#1 [major] src/a.ts: Guard against null.", "#2 [minor] src/b.ts: Rename x to count", "CR_CLI_MODE=1 CR_CLI_LOG=", "CR_CLI_ACCEPT=2"])
-run("verify: the 2-finding log with both accepted", V + [newest_log(), HEAD, "2"], 0)
+run("verify: the 2-finding log with both accepted", V + [newest_log(), HEAD, "2", "o", "r", "1"], 0)
 run("review: CLI rate limited (error event)", [CR, "o", "r", "1"], 6, env={**FAKE, "FAKE_MODE": "ratelimit"},
-    contains=["Rate limit exceeded", "rate limited as well", "/open-code-review-delegate"], absent=["wait-for-ratelimit"])
+    contains=["Rate limit exceeded", "rate limited as well", "/open-code-review-delegate"])
 run("review: scope too large", [CR, "o", "r", "1"], 7, env={**FAKE, "FAKE_MODE": "scope"}, contains=["Review scope too large", "candidate:"])
 run("review: CLI rate limited (stderr only)", [CR, "o", "r", "1"], 6, env={**FAKE, "FAKE_MODE": "stderr-ratelimit"},
     contains=["/open-code-review-delegate"])
@@ -192,210 +221,192 @@ run("review: signed out mid-run (stderr only)", [CR, "o", "r", "1"], 5, env={**F
     contains=["/open-code-review-delegate"])
 run("review: CLI crash", [CR, "o", "r", "1"], 7, env={**FAKE, "FAKE_MODE": "crash"}, contains=["without a complete event", "boom"])
 run("review: failed status", [CR, "o", "r", "1"], 7, env={**FAKE, "FAKE_MODE": "failed"}, contains=["not a completed review"])
-run("review: a run that reused an earlier result is no review", [CR, "o", "r", "1"], 7, env={**FAKE, "FAKE_MODE": "reused"},
+run("review: reused run is refused", [CR, "o", "r", "1"], 7, env={**FAKE, "FAKE_MODE": "reused"},
     contains=["reused an earlier result", "is no review of"], absent=["Gate: CR_CLI_LOG="])
-run("verify: the reused log it wrote is refused", V + [newest_log(), HEAD], 1, contains=["reused an earlier result"])
 
-# check-ci-status.sh: the CR_CLI_LOG branch
+# check-ci-status.sh: incremental-review-OFF merge gate
 C = [os.path.join(S, "check-ci-status.sh"), "o", "r", "1", "20"]
 C_SHORT = [os.path.join(S, "check-ci-status.sh"), "o", "r", "1", "2"]
 WALKTHROUGH = "<!-- walkthrough_start -->\n## Walkthrough\nok"
-run("gate: rate limited, no CLI log", C, 3,
-    contains=["review HEAD with cli-review.sh", "/open-code-review-delegate", "CR_OCR_SHA"], absent=["wait-for-ratelimit", "full review"])
-run("gate: rate limited, clean CLI log on HEAD", C, 0, env={"CR_CLI_LOG": OK0}, contains=["Accepted: the CLI review replaces", "All checks passed."])
-run("gate: rate limited, CLI findings not accepted", C, 3, env={"CR_CLI_LOG": F2}, contains=["Not merge-ready"])
-run("gate: rate limited, CLI findings accepted", C, 0, env={"CR_CLI_LOG": F2, "CR_CLI_ACCEPT": "2"})
-run("gate: rate limited, CLI log for another commit", C, 3, env={"CR_CLI_LOG": MISMATCH})
-run("gate: rate limited, CLI log of a run that reused an earlier result", C, 3, env={"CR_CLI_LOG": REUSED},
-    contains=["reused an earlier result", "Not merge-ready"])
-run("gate: real review on HEAD ignores the CLI log", C, 0,
-    env={"FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": WALKTHROUGH, "CR_CLI_LOG": MISMATCH},
-    contains=["real review ran", "left 1 review(s)", "All checks passed."])
-run("gate: rate-limit notice comment, no CLI log", C, 3, env={"FAKE_CR_DESC": "Review completed"}, contains=["rate-limit notice"])
-run("gate: rate-limit notice comment, clean CLI log", C, 0, env={"FAKE_CR_DESC": "Review completed", "CR_CLI_LOG": OK0})
-run("gate: cooldown comment without literal rate-limit text switches to CLI", C, 3,
-    env={"FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": "Please wait **14 minutes and 22 seconds** before requesting another review."},
-    contains=["rate-limit notice", "review HEAD with cli-review.sh"])
-run("gate: cooldown try-again comment without literal rate-limit text switches to CLI", C, 3,
-    env={"FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": "Too many requests; try again in 20 minutes."},
-    contains=["rate-limit notice", "review HEAD with cli-review.sh"])
-run("gate: walkthrough mentioning cooldown in body is not flagged as rate limited", C, 0,
-    env={"FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": WALKTHROUGH + "\nNote: cooldown lasts 5 minutes."},
-    contains=["real review ran", "All checks passed."])
-run("gate: CLI log accepted but CI failed", C, 1, env={"CR_CLI_LOG": OK0, "FAKE_BUILD": "fail|FAILURE"},
-    contains=["- build: fail (FAILURE)"])
-run("gate: review in progress is not replaced", C, 3, env={"FAKE_CR_DESC": "Review in progress", "CR_CLI_LOG": OK0}, contains=["review not finished"])
+NO_BOT_REVIEW = {"FAKE_REVIEWS_JSON": "[]"}
 
-# check-ci-status.sh: a "Review completed" status is not proof that HEAD was reviewed. A run can end
-# in that status without leaving a review (switch-time 7886215 and 77b5483).
-REVIEWED = {"FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": WALKTHROUGH}
-run("gate: completed status without a review on HEAD asks for a CLI review", C, 3, env={**REVIEWED, "FAKE_REVIEW_IDS": ""},
-    contains=["No CodeRabbit review object", "review HEAD with cli-review.sh"], absent=["wait-for-ratelimit"])
-run("gate: completed status without a review on HEAD, clean CLI log", C, 0, env={**REVIEWED, "FAKE_REVIEW_IDS": "", "CR_CLI_LOG": OK0},
-    contains=["Accepted: the CLI review replaces", "All checks passed."])
-run("gate: completed status without a review on HEAD, CLI log for another commit", C, 3,
-    env={**REVIEWED, "FAKE_REVIEW_IDS": "", "CR_CLI_LOG": MISMATCH}, contains=["Not merge-ready"])
-PAUSED = {"FAKE_CR_DESC": "Reviews paused — CodeRabbit will not run on this PR", "FAKE_COMMENT": WALKTHROUGH}
-run("gate: push made while reviews were paused asks for a CLI review", C, 3, env={**PAUSED, "FAKE_REVIEW_IDS": ""},
-    contains=["it did not run on this push", "No CodeRabbit review object"])
-run("gate: review made on HEAD before the pause still counts", C, 0, env=PAUSED,
-    contains=["it did not run on this push", "left 1 review(s)", "All checks passed."])
-run("gate: base branch with reviews disabled asks for a CLI review", C, 3,
-    env={"FAKE_CR_DESC": "Review skipped: reviews are disabled for this base branch", "FAKE_COMMENT": WALKTHROUGH, "FAKE_REVIEW_IDS": ""},
-    contains=["it did not run on this push", "review HEAD with cli-review.sh"])
-
-# check-ci-status.sh: CodeRabbit can report a rate-limited push through its check run alone: concluded
-# neutral (gh bucket `skipping`), titled "Review rate limited", no commit status, and its walkthrough
-# from an earlier commit still on the PR (laststance.io #1756, 2026-11-21). The gate used to stop at
-# exit 1 there, before the CLI log could stand in for the review.
-NEUTRAL = "build|pass|SUCCESS\nCodeRabbit|skipping|NEUTRAL"
-NEUTRAL_RATE_LIMITED = {"FAKE_CHECKS": NEUTRAL, "FAKE_CR_DESC": "", "FAKE_CR_RUN_TITLE": "Review rate limited",
-                        "FAKE_COMMENT": WALKTHROUGH, "FAKE_REVIEW_IDS": ""}
-run("gate: neutral rate-limited check run asks for a CLI review instead of failing", C, 3, env=NEUTRAL_RATE_LIMITED,
-    contains=["neutral or skipped", '"Review rate limited" — no real review ran', "review HEAD with cli-review.sh",
-              "/open-code-review-delegate"],
-    absent=["not in completed+success", "All checks passed."])
-run("gate: neutral rate-limited check run, clean CLI log on HEAD", C, 0, env={**NEUTRAL_RATE_LIMITED, "CR_CLI_LOG": OK0},
-    contains=["Accepted: the CLI review replaces", "All checks passed."])
-run("gate: neutral rate-limited check run, CLI findings accepted", C, 0,
-    env={**NEUTRAL_RATE_LIMITED, "CR_CLI_LOG": F2, "CR_CLI_ACCEPT": "2"}, contains=["All checks passed."])
-run("gate: neutral rate-limited check run, CLI log for another commit", C, 3,
-    env={**NEUTRAL_RATE_LIMITED, "CR_CLI_LOG": MISMATCH}, contains=["Not merge-ready"])
-run("gate: neutral rate-limited check run, failed CI still blocks first", C, 1,
-    env={**NEUTRAL_RATE_LIMITED, "CR_CLI_LOG": OK0, "FAKE_CHECKS": "build|fail|FAILURE\nCodeRabbit|skipping|NEUTRAL"},
-    contains=["- build: fail (FAILURE)"], absent=["review HEAD with cli-review.sh", "All checks passed."])
-run("gate: neutral check without a verdict still needs a review on HEAD", C, 3,
-    env={"FAKE_CHECKS": NEUTRAL, "FAKE_CR_DESC": "", "FAKE_COMMENT": WALKTHROUGH, "FAKE_REVIEW_IDS": ""},
-    contains=["neutral or skipped", '"<none>" — unrecognised', "No CodeRabbit review object"], absent=["All checks passed."])
-run("gate: neutral check without a verdict, review made on HEAD before it", C, 0,
-    env={"FAKE_CHECKS": NEUTRAL, "FAKE_CR_DESC": "", "FAKE_COMMENT": WALKTHROUGH},
-    contains=["left 1 review(s)", "All checks passed."])
-# A finished run is reported the same way: check run titled "Finished", no commit status.
-FINISHED = {"FAKE_CR_DESC": "", "FAKE_CR_RUN_TITLE": "Finished", "FAKE_COMMENT": WALKTHROUGH}
-run("gate: Finished check run and a review on HEAD let the PR merge", C, 0, env=FINISHED,
-    contains=['"Finished" — checking that a review exists', "left 1 review(s)", "All checks passed."])
-run("gate: Finished check run without a review on HEAD asks for a CLI review", C, 3, env={**FINISHED, "FAKE_REVIEW_IDS": ""},
-    contains=["No CodeRabbit review object", "review HEAD with cli-review.sh"], absent=["wait-for-ratelimit"])
-run("gate: a commit status and a check run are judged together", C, 3,
-    env={"FAKE_CR_DESC": "Review completed", "FAKE_CR_RUN_TITLE": "Review rate limited", "FAKE_COMMENT": WALKTHROUGH},
-    contains=['"Review completed / Review rate limited" — no real review ran'])
-
-# check-ci-status.sh: bug fixes that advance HEAD must be re-reviewed on HEAD; an ancestor log
-# is refused even when its findings were accepted.
-NEWHEAD = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "fix accepted finding")
-BELOW_NEWHEAD = fixture("below-newhead-f1.jsonl", [meta(HEAD), finding(1), done(1)])
-run("gate: ancestor CLI review is refused even when findings were accepted", C, 3,
-    env={"FAKE_HEAD": NEWHEAD, "CR_CLI_LOG": BELOW_NEWHEAD, "CR_CLI_ACCEPT": "1"},
-    contains=["Review HEAD again", "Not merge-ready"])
-
-# check-ci-status.sh: which checks let a PR merge. The repo may enforce no checks at all, so the
-# gate itself must stop a PR whose CI did not finish green, not only one that reported a failure.
-run("gate: cancelled check blocks the merge", C, 1, env={**REVIEWED, "FAKE_BUILD": "cancel|CANCELLED"},
-    contains=["1 check(s) did not pass", "- build: cancel (CANCELLED)"])
-run("gate: timed-out check blocks the merge", C, 1, env={**REVIEWED, "FAKE_BUILD": "fail|TIMED_OUT"},
-    contains=["- build: fail (TIMED_OUT)"])
-run("gate: check waiting for approval blocks the merge", C, 1, env={**REVIEWED, "FAKE_BUILD": "fail|ACTION_REQUIRED"},
-    contains=["- build: fail (ACTION_REQUIRED)"])
-run("gate: cancelled check blocks after an accepted CLI review", C, 1, env={"CR_CLI_LOG": OK0, "FAKE_BUILD": "cancel|CANCELLED"},
+# Core incremental-review-OFF flow
+run("gate: initial review exists + no CodeRabbit check on fix HEAD + CI green -> passes immediately", C, 0,
+    env={"FAKE_CHECKS": "lint|pass|SUCCESS\ntest|pass|SUCCESS\nbuild|pass|SUCCESS", "FAKE_REVIEW_IDS": "101"},
+    contains=["initial CodeRabbit review exists", "incremental re-review on " + HEAD[:7] + " is not required",
+              "All checks passed.", "VERIFIED_SHA=" + HEAD])
+run("gate: initial review exists + skipped/neutral CodeRabbit check on fix HEAD + CI green -> passes", C, 0,
+    env={"FAKE_CHECKS": "build|pass|SUCCESS\nCodeRabbit|skipping|NEUTRAL", "FAKE_REVIEW_IDS": "101",
+         "FAKE_CR_DESC": "Review skipped: incremental reviews are disabled"},
+    contains=["initial CodeRabbit review exists", "All checks passed.", "VERIFIED_SHA=" + HEAD])
+run("gate: empty-body CHANGES_REQUESTED review counts as valid initial review", C, 0,
+    env={"FAKE_CHECKS": "build|pass|SUCCESS",
+         "FAKE_REVIEWS_JSON": '[{"id":1,"user":{"login":"coderabbitai[bot]"},"state":"CHANGES_REQUESTED","body":""}]'},
+    contains=["initial CodeRabbit review exists", "VERIFIED_SHA=" + HEAD])
+run("gate: empty-body COMMENTED review with inline CodeRabbit comment counts as valid initial review", C, 0,
+    env={"FAKE_CHECKS": "build|pass|SUCCESS",
+         "FAKE_REVIEWS_JSON": '[{"id":1,"user":{"login":"coderabbitai[bot]"},"state":"COMMENTED","body":""}]',
+         "FAKE_PR_COMMENTS_JSON": '[{"id":50,"user":{"login":"coderabbitai[bot]"}}]'},
+    contains=["initial CodeRabbit review exists", "VERIFIED_SHA=" + HEAD])
+run("gate: empty-body COMMENTED review with zero inline comments does not count as initial review", C, 3,
+    env={"FAKE_CHECKS": "build|pass|SUCCESS\nCodeRabbit|pass|SUCCESS",
+         "FAKE_REVIEWS_JSON": '[{"id":1,"user":{"login":"coderabbitai[bot]"},"state":"COMMENTED","body":""}]',
+         "FAKE_PR_COMMENTS_JSON": "[]", "FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": WALKTHROUGH},
+    contains=["REVIEW_MISSING_REASON=no_review_object"])
+run("gate: reviews API error retries and times out instead of dropping bot with exit 3", C_SHORT, 2,
+    env={"FAKE_CHECKS": "build|pass|SUCCESS", "FAKE_REVIEWS_API_FAIL": "1"},
+    contains=["Failed to fetch PR reviews", "TIMEOUT_REASON=api_error"], absent=["REVIEW_MISSING_REASON"])
+run("gate: large (>200KB) walkthrough comment does not false-positive as rate-limited under pipefail", C, 3,
+    env={**NO_BOT_REVIEW, "FAKE_CR_DESC": "Review completed", "FAKE_COMMENT_FILE": BIG_WALKTHROUGH_FILE},
+    contains=["REVIEW_MISSING_REASON=no_review_object"], absent=["REVIEW_MISSING_REASON=rate_limited"])
+run("gate: initial review exists + pending CI -> waits and times out with ci_pending", C_SHORT, 2,
+    env={"FAKE_CHECKS": "build|pending|IN_PROGRESS", "FAKE_REVIEW_IDS": "101"},
+    contains=["TIMEOUT_REASON=ci_pending"], absent=["All checks passed."])
+run("gate: initial review exists + failed CI -> blocks with exit 1", C, 1,
+    env={"FAKE_CHECKS": "build|fail|FAILURE", "FAKE_REVIEW_IDS": "101"},
+    contains=["1 check(s) did not pass", "- build: fail (FAILURE)"])
+run("gate: initial review exists + cancelled CI -> blocks with exit 1", C, 1,
+    env={"FAKE_CHECKS": "build|cancel|CANCELLED", "FAKE_REVIEW_IDS": "101"},
     contains=["- build: cancel (CANCELLED)"])
-run("gate: failed CI is reported before the rate-limited review", C, 1, env={"FAKE_BUILD": "fail|FAILURE"},
-    contains=["- build: fail (FAILURE)"], absent=["review HEAD with cli-review.sh"])
-run("gate: skipped check lets the PR merge", C, 0, env={**REVIEWED, "FAKE_BUILD": "skipping|SKIPPED"}, contains=["All checks passed."])
-run("gate: neutral check lets the PR merge", C, 0, env={**REVIEWED, "FAKE_BUILD": "skipping|NEUTRAL"}, contains=["All checks passed."])
-run("gate: several green and skipped checks let the PR merge", C, 0,
-    env={**REVIEWED, "FAKE_CHECKS": "build|pass|SUCCESS\ne2e|skipping|SKIPPED\nlint|pass|SUCCESS\nCodeRabbit|pass|SUCCESS"},
-    contains=["All 4 checks finished:", "All checks passed."])
-run("gate: only the checks that did not pass are listed", C, 1,
-    env={**REVIEWED, "FAKE_CHECKS": "build|pass|SUCCESS\ne2e|fail|TIMED_OUT\nlint|fail|FAILURE\nCodeRabbit|pass|SUCCESS"},
+run("gate: initial review exists + timed-out CI -> blocks with exit 1", C, 1,
+    env={"FAKE_CHECKS": "build|fail|TIMED_OUT", "FAKE_REVIEW_IDS": "101"},
+    contains=["- build: fail (TIMED_OUT)"])
+run("gate: initial review exists + approval-waiting CI -> blocks with exit 1", C, 1,
+    env={"FAKE_CHECKS": "build|fail|ACTION_REQUIRED", "FAKE_REVIEW_IDS": "101"},
+    contains=["- build: fail (ACTION_REQUIRED)"])
+run("gate: initial review exists + skipped/neutral CI check -> passes", C, 0,
+    env={"FAKE_CHECKS": "build|pass|SUCCESS\ne2e|skipping|SKIPPED\nlint|skipping|NEUTRAL", "FAKE_REVIEW_IDS": "101"},
+    contains=["All 3 CI check(s) finished:", "All checks passed."])
+run("gate: only failing/cancelled CI checks are listed", C, 1,
+    env={"FAKE_CHECKS": "build|pass|SUCCESS\ne2e|fail|TIMED_OUT\nlint|fail|FAILURE", "FAKE_REVIEW_IDS": "101"},
     contains=["2 check(s) did not pass", "- e2e: fail (TIMED_OUT)", "- lint: fail (FAILURE)"], absent=["- build:"])
-run("gate: failed CodeRabbit check blocks the merge", C, 1,
-    env={**REVIEWED, "FAKE_CHECKS": "build|pass|SUCCESS\nCodeRabbit|fail|FAILURE"}, contains=["CodeRabbit check failed."])
+run("gate: CodeRabbit alone is not green CI (reports no_ci_checks)", C_SHORT, 2,
+    env={"FAKE_CHECKS": "CodeRabbit|pass|SUCCESS", "FAKE_REVIEW_IDS": "101"},
+    contains=["No CI checks besides CodeRabbit", "TIMEOUT_REASON=no_ci_checks"])
 
-# check-ci-status.sh: when the gate keeps waiting
-run("gate: pending check times out instead of passing", C_SHORT, 2,
-    env={**REVIEWED, "FAKE_CHECKS": "build|pending|IN_PROGRESS\nCodeRabbit|pass|SUCCESS"},
-    contains=["1/2 finished", "Timeout after 2s"], absent=["All checks passed."])
-run("gate: CodeRabbit alone is not a green CI", C_SHORT, 2, env={**REVIEWED, "FAKE_CHECKS": "CodeRabbit|pass|SUCCESS"},
-    contains=["No CI checks besides CodeRabbit", "Timeout after 2s"])
-run("gate: missing CodeRabbit check keeps the gate waiting", C_SHORT, 2, env={**REVIEWED, "FAKE_CHECKS": "build|pass|SUCCESS"},
-    contains=["CodeRabbit not found on HEAD yet", "Timeout after 2s"])
-run("gate: checks read while HEAD moved are read again", C, 0, env={**REVIEWED, "FAKE_HEAD_FIRST": OTHER},
-    contains=["HEAD moved", "Checks on " + HEAD[:7], "All checks passed."], absent=["Checks on " + OTHER[:7]])
+# Missing initial bot review (PR has 0 bot reviews)
+run("gate: 0 bot reviews + CodeRabbit check absent -> waits and times out", C_SHORT, 2,
+    env={**NO_BOT_REVIEW, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["Waiting for initial CodeRabbit review", "TIMEOUT_REASON=initial_review_pending"], absent=["All checks passed."])
+run("gate: 0 bot reviews + CodeRabbit check pending -> waits and times out", C_SHORT, 2,
+    env={**NO_BOT_REVIEW, "FAKE_CHECKS": "build|pass|SUCCESS\nCodeRabbit|pending|IN_PROGRESS"},
+    contains=["Waiting for initial CodeRabbit review", "TIMEOUT_REASON=initial_review_pending"], absent=["All checks passed."])
+run("gate: 0 bot reviews + Review in progress verdict waits instead of dropping bot with exit 3", C_SHORT, 2,
+    env={**NO_BOT_REVIEW, "FAKE_CR_DESC": "Review in progress"},
+    contains=["initial review still running", "TIMEOUT_REASON=initial_review_pending"], absent=["cli-review.sh", "REVIEW_MISSING_REASON"])
+run("gate: 0 bot reviews + CodeRabbit check failed -> exit 3 (fallback, not CI failure exit 1)", C, 3,
+    env={**NO_BOT_REVIEW, "FAKE_CHECKS": "build|pass|SUCCESS\nCodeRabbit|fail|FAILURE"},
+    contains=["CodeRabbit check failed", "REVIEW_MISSING_REASON=bot_check_failed"])
+run("gate: 0 bot reviews + rate limited -> exit 3 asks for single initial CLI/OCR review", C, 3,
+    env={**NO_BOT_REVIEW},
+    contains=["no initial review ran", "REVIEW_MISSING_REASON=rate_limited", "cli-review.sh"])
+run("gate: 0 bot reviews + neutral rate-limited check run -> exit 3", C, 3,
+    env={**NO_BOT_REVIEW, "FAKE_CHECKS": "build|pass|SUCCESS\nCodeRabbit|skipping|NEUTRAL",
+         "FAKE_CR_DESC": "", "FAKE_CR_RUN_TITLE": "Review rate limited", "FAKE_COMMENT": WALKTHROUGH},
+    contains=['"Review rate limited" — no initial review ran', "REVIEW_MISSING_REASON=rate_limited"])
+run("gate: 0 bot reviews + cooldown comment without literal rate-limit text -> exit 3", C, 3,
+    env={**NO_BOT_REVIEW, "FAKE_CR_DESC": "Review completed",
+         "FAKE_COMMENT": "Please wait **14 minutes** before requesting another review."},
+    contains=["rate-limit notice (cooldown)", "REVIEW_MISSING_REASON=rate_limited"])
+run("gate: 0 bot reviews + failed CI blocks before missing-review exit 3", C, 1,
+    env={**NO_BOT_REVIEW, "FAKE_BUILD": "fail|FAILURE"},
+    contains=["- build: fail (FAILURE)"], absent=["cli-review.sh"])
 
-# check-ci-status.sh: `cli` mode (`CR_CLI_MODE=1`) and a CLI log without a bot check
-run("gate: CLI mode, no log, asks for a CLI review", C, 3, env={"CR_CLI_MODE": "1"},
-    contains=["CLI mode", "cli-review.sh"], absent=["CodeRabbit not found on HEAD yet", "wait-for-ratelimit", "All checks passed."])
-run("gate: CLI mode, no CodeRabbit check, no log", C, 3,
+# Initial review wait mode (`CR_WAIT_INITIAL_REVIEW=1`): skips CI wait
+WAIT_INITIAL = {"CR_WAIT_INITIAL_REVIEW": "1"}
+run("wait-initial: review already exists passes even while CI is pending", C_SHORT, 0,
+    env={**WAIT_INITIAL, "FAKE_CHECKS": "build|pending|IN_PROGRESS", "FAKE_REVIEW_IDS": "101"},
+    contains=["Initial CodeRabbit review present", "INITIAL_REVIEW_COUNT=1"])
+run("wait-initial: publication delay after check completion is absorbed by grace polls", C, 0,
+    env={**WAIT_INITIAL, "CR_POST_GRACE_POLLS": "2", "FAKE_REVIEWS_DELAY_POLLS": "1",
+         "FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": WALKTHROUGH},
+    contains=["waiting for review publication (1/2)", "Initial CodeRabbit review present"])
+run("wait-initial: Review in progress keeps polling until timeout without dropping bot", C_SHORT, 2,
+    env={**WAIT_INITIAL, **NO_BOT_REVIEW, "FAKE_CR_DESC": "Review in progress"},
+    contains=["initial review still running", "TIMEOUT_REASON=initial_review_pending"], absent=["cli-review.sh"])
+run("wait-initial: 0 reviews + CodeRabbit pending waits and times out", C_SHORT, 2,
+    env={**WAIT_INITIAL, **NO_BOT_REVIEW, "FAKE_CHECKS": "build|pass|SUCCESS\nCodeRabbit|pending|IN_PROGRESS"},
+    contains=["Waiting for initial CodeRabbit review", "TIMEOUT_REASON=initial_review_pending"])
+run("wait-initial: 0 reviews + CodeRabbit failed exits 3 for fallback", C, 3,
+    env={**WAIT_INITIAL, **NO_BOT_REVIEW, "FAKE_CHECKS": "build|pass|SUCCESS\nCodeRabbit|fail|FAILURE"},
+    contains=["CodeRabbit check failed", "REVIEW_MISSING_REASON=bot_check_failed"])
+run("wait-initial: 0 reviews + rate-limited exits 3 immediately without waiting for CI", C, 3,
+    env={**WAIT_INITIAL, **NO_BOT_REVIEW, "FAKE_CHECKS": "build|pending|IN_PROGRESS\nCodeRabbit|skipping|NEUTRAL",
+         "FAKE_CR_DESC": "", "FAKE_CR_RUN_TITLE": "Review rate limited"},
+    contains=['"Review rate limited" — no initial review ran', "REVIEW_MISSING_REASON=rate_limited"])
+
+# CLI mode and fallback single-pass review
+run("gate: CLI mode without log or OCR SHA -> exit 3", C, 3,
     env={"CR_CLI_MODE": "1", "FAKE_CHECKS": "build|pass|SUCCESS"},
-    contains=["CLI mode", "cli-review.sh"], absent=["CodeRabbit not found on HEAD yet", "Timeout"])
-run("gate: CLI mode, no CodeRabbit check, clean CLI log", C, 0,
+    contains=["CLI mode", "REVIEW_MISSING_REASON=fallback_required"])
+run("gate: CLI mode ignores leftover bot review until CLI log or OCR SHA is given", C, 3,
+    env={"CR_CLI_MODE": "1", "FAKE_REVIEW_IDS": "101", "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["CLI mode", "REVIEW_MISSING_REASON=fallback_required"], absent=["All checks passed."])
+run("gate: CLI mode with 0-finding log on HEAD -> passes", C, 0,
     env={"CR_CLI_MODE": "1", "CR_CLI_LOG": OK0, "FAKE_CHECKS": "build|pass|SUCCESS"},
-    contains=["CLI mode", "Accepted: the CLI review covers", "All checks passed."], absent=["CodeRabbit not found"])
-run("gate: CLI mode leftover bot review still requires a CLI log", C, 3, env={**REVIEWED, "CR_CLI_MODE": "1"},
-    contains=["CLI mode", "cli-review.sh"], absent=["All checks passed.", "left 1 review(s)"])
-run("gate: CLI mode leftover bot review, clean CLI log", C, 0,
-    env={**REVIEWED, "CR_CLI_MODE": "1", "CR_CLI_LOG": OK0},
-    contains=["Accepted: the CLI review covers", "All checks passed."], absent=["left 1 review(s)"])
-run("gate: CLI mode accepts non-bug findings on HEAD without chasing zero", C, 0,
-    env={**REVIEWED, "CR_CLI_MODE": "1", "CR_CLI_LOG": F2, "CR_CLI_ACCEPT": "2"},
-    contains=["Accepted: the CLI review covers", "All checks passed."], absent=["left 1 review(s)"])
-run("gate: CLI mode failed CI still blocks", C, 1,
-    env={"CR_CLI_MODE": "1", "FAKE_CHECKS": "build|fail|FAILURE"},
-    contains=["- build: fail (FAILURE)"], absent=["CLI mode: a CodeRabbit CLI review"])
-run("gate: CLI mode pending CI still waits", C_SHORT, 2,
-    env={"CR_CLI_MODE": "1", "FAKE_CHECKS": "build|pending|IN_PROGRESS"},
-    contains=["Timeout after 2s"], absent=["All checks passed."])
-run("gate: CLI log without a CodeRabbit check does not wait", C, 0,
-    env={"CR_CLI_LOG": OK0, "FAKE_CHECKS": "build|pass|SUCCESS"},
-    contains=["Accepted: the CLI review replaces", "All checks passed."], absent=["CodeRabbit not found"])
+    contains=["Accepted: the CLI review covers", "All checks passed.", "VERIFIED_SHA=" + HEAD])
+run("gate: CLI mode with initial CLI log on PR ancestor after fix push -> passes without 2nd CLI review", C, 0,
+    env={"CR_CLI_MODE": "1", "FAKE_HEAD": NEWHEAD, "FAKE_PR_COMMITS": f"{INITIAL_COMMIT}\n{HEAD}\n{NEWHEAD}",
+         "CR_CLI_LOG": BELOW_NEWHEAD, "CR_CLI_ACCEPT": "1", "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["covers initial review for HEAD", "All checks passed.", "VERIFIED_SHA=" + NEWHEAD])
+run("gate: CLI mode refuses another PR's CLI log even when commit is an ancestor", C, 3,
+    env={"CR_CLI_MODE": "1", "CR_CLI_LOG": OTHER_PR_LOG, "CR_CLI_ACCEPT": "1", "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["belongs to PR #99, not PR #1", "REVIEW_MISSING_REASON=fallback_invalid"])
+run("gate: CLI mode refuses base-branch commit log", C, 3,
+    env={"CR_CLI_MODE": "1", "CR_CLI_LOG": BASE_COMMIT_LOG, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["base branch commit", "REVIEW_MISSING_REASON=fallback_invalid"])
+run("gate: CLI mode with ancestor CLI log but findings not accounted for -> exit 3", C, 3,
+    env={"CR_CLI_MODE": "1", "FAKE_HEAD": NEWHEAD, "FAKE_PR_COMMITS": f"{INITIAL_COMMIT}\n{HEAD}\n{NEWHEAD}",
+         "CR_CLI_LOG": BELOW_NEWHEAD, "CR_CLI_ACCEPT": "0", "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["Not merge-ready"])
+run("gate: CLI mode with reused log -> exit 3", C, 3,
+    env={"CR_CLI_MODE": "1", "CR_CLI_LOG": REUSED, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["reused an earlier result", "Not merge-ready"])
+run("gate: CLI mode with failed CI blocks first", C, 1,
+    env={"CR_CLI_MODE": "1", "CR_CLI_LOG": OK0, "FAKE_CHECKS": "build|fail|FAILURE"},
+    contains=["- build: fail (FAILURE)"], absent=["CLI mode: verifying"])
+run("gate: fallback CLI log replaces missing initial bot review", C, 0,
+    env={**NO_BOT_REVIEW, "CR_CLI_LOG": OK0, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["Accepted: the CLI review covers", "All checks passed."])
 
-# check-ci-status.sh: an Open Code Review of HEAD (`CR_OCR_SHA`) stands in when the CodeRabbit CLI is
-# rate limited or cannot run (cli-review.sh exit 5 or 6). The CLI is then out of the PR as the bot is,
-# so the gate must pass on CI and that review alone, and only for the commit it read.
-run("gate: Open Code Review of HEAD lets the PR merge when the CLI could not review", C, 0,
-    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pass|SUCCESS"},
-    contains=["Accepted: the Open Code Review covers " + HEAD[:7], "All checks passed."], absent=["CodeRabbit not found"])
-run("gate: Open Code Review of an earlier commit does not cover HEAD", C, 3,
-    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": PARENT},
-    contains=["covers " + PARENT[:7] + ", not HEAD " + HEAD[:7], "Not merge-ready"], absent=["All checks passed."])
-run("gate: Open Code Review named by a short SHA is refused", C, 3,
-    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD[:7]}, contains=["Not merge-ready"], absent=["All checks passed."])
-run("gate: Open Code Review of HEAD, failed CI still blocks", C, 1,
-    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_BUILD": "fail|FAILURE"},
-    contains=["- build: fail (FAILURE)"], absent=["Accepted: the Open Code Review", "All checks passed."])
-run("gate: Open Code Review of HEAD, pending CI still waits", C_SHORT, 2,
-    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pending|IN_PROGRESS"},
-    contains=["Timeout after 2s"], absent=["All checks passed."])
-run("gate: Open Code Review of HEAD stands in for a rate-limited bot review", C, 0, env={"CR_OCR_SHA": HEAD},
-    contains=["Accepted: the Open Code Review covers", "All checks passed."])
-run("gate: Open Code Review without a CodeRabbit check does not wait for the bot", C, 0,
-    env={"CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pass|SUCCESS"},
-    contains=["Accepted: the Open Code Review covers", "All checks passed."], absent=["CodeRabbit not found"])
-run("gate: a CLI review of HEAD is read before an Open Code Review", C, 0,
-    env={"CR_CLI_MODE": "1", "CR_CLI_LOG": OK0, "CR_OCR_SHA": OTHER},
-    contains=["Accepted: the CLI review covers", "All checks passed."], absent=["Open Code Review"])
-run("gate: real bot review on HEAD needs no Open Code Review", C, 0, env={**REVIEWED, "CR_OCR_SHA": OTHER},
-    contains=["left 1 review(s)", "All checks passed."], absent=["Open Code Review"])
+# Open Code Review (`CR_OCR_SHA`) single-pass fallback
+run("gate: Open Code Review on HEAD passes (case-insensitive SHA)", C, 0,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD.upper(), "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["Accepted: the Open Code Review on " + HEAD[:7], "VERIFIED_SHA=" + HEAD])
+run("gate: Open Code Review on PR initial commit ancestor passes after fix push", C, 0,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": INITIAL_COMMIT, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["Accepted: the Open Code Review on " + INITIAL_COMMIT[:7] + " covers " + HEAD[:7], "VERIFIED_SHA=" + HEAD])
+run("gate: Open Code Review on PR initial commit passes from non-git directory via Compare API", C, 0,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": INITIAL_COMMIT, "FAKE_COMPARE_STATUS": "ahead",
+         "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["verified via GitHub API", "VERIFIED_SHA=" + HEAD], cwd=WORK)
+run("gate: Open Code Review on base-branch commit (not in PR commits) refused", C, 3,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": PR_BASE, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["is not a commit on PR #1", "REVIEW_MISSING_REASON=fallback_invalid"])
+run("gate: Open Code Review on unrelated commit refused", C, 3,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": OTHER, "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["is not a commit on PR #1", "Not merge-ready"])
+run("gate: Open Code Review short SHA refused", C, 3,
+    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD[:7], "FAKE_CHECKS": "build|pass|SUCCESS"},
+    contains=["full 40-char", "Not merge-ready"])
 
-# check-ci-status.sh: the commit the gate verified is the one to merge. A push that lands while the
-# review of HEAD is being checked moves the head to a commit nobody read: the gate must read again
-# and judge that one, and on success it names the commit it verified, so that the merge
-# (--match-head-commit) takes it from the gate and not from a later read of the PR.
+# Concurrent push while checks/verification run
+run("gate: HEAD moving during check read triggers re-read", C, 0,
+    env={"FAKE_CHECKS": "build|pass|SUCCESS", "FAKE_REVIEW_IDS": "101", "FAKE_HEAD_FIRST": OTHER},
+    contains=["HEAD moved", "CI checks on " + HEAD[:7], "VERIFIED_SHA=" + HEAD])
 PUSHED = {"FAKE_HEAD_LATER": NEWHEAD, "FAKE_HEAD_LATER_AFTER": "2"}
-run("gate: a push while the Open Code Review was checked leaves the new head unreviewed", C, 3,
-    env={**PUSHED, "CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pass|SUCCESS"},
-    contains=["HEAD moved while the review was checked", "not HEAD " + NEWHEAD[:7], "Not merge-ready"],
-    absent=["All checks passed.", "VERIFIED_SHA="])
-run("gate: a push while the CLI review was checked leaves the new head unreviewed", C, 3,
-    env={**PUSHED, "CR_CLI_MODE": "1", "CR_CLI_LOG": OK0, "FAKE_CHECKS": "build|pass|SUCCESS"},
-    contains=["HEAD moved while the review was checked", "Not merge-ready"], absent=["All checks passed.", "VERIFIED_SHA="])
-run("gate: success names the commit it verified, for the merge", C, 0, env=REVIEWED,
-    contains=["All checks passed.", "VERIFIED_SHA=" + HEAD])
-run("gate: an accepted Open Code Review names the commit it verified", C, 0,
-    env={"CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pass|SUCCESS"},
-    contains=["Accepted: the Open Code Review covers", "VERIFIED_SHA=" + HEAD])
+run("gate: push during verification re-checks new HEAD and reports new VERIFIED_SHA", C, 0,
+    env={**PUSHED, "FAKE_CHECKS": "build|pass|SUCCESS", "FAKE_REVIEW_IDS": "101"},
+    contains=["HEAD moved while checks were verified", "VERIFIED_SHA=" + NEWHEAD],
+    absent=["VERIFIED_SHA=" + HEAD])
+PUSHED_UNRELATED = {"FAKE_HEAD_LATER": OTHER, "FAKE_HEAD_LATER_AFTER": "2"}
+run("gate: push to unrelated commit invalidates OCR SHA", C, 3,
+    env={**PUSHED_UNRELATED, "CR_CLI_MODE": "1", "CR_OCR_SHA": HEAD, "FAKE_CHECKS": "build|pass|SUCCESS",
+         "FAKE_PR_COMMITS": OTHER},
+    contains=["HEAD moved while checks were verified", "is not a commit on PR #1", "Not merge-ready"],
+    absent=["VERIFIED_SHA="])
 
-# ensure-cli-ignore.sh: write `@coderabbitai ignore` into the PR description
+# ensure-cli-ignore.sh
 EI = [os.path.join(S, "ensure-cli-ignore.sh"), "o", "r", "1"]
 run("ignore: adds marker to an empty body", EI, 0, env={"FAKE_BODY": ""}, contains=["Added @coderabbitai ignore"])
 run("ignore: appends marker to an existing body", EI, 0, env={"FAKE_BODY": "## Summary\nDone."}, contains=["Added @coderabbitai ignore"])
