@@ -84,6 +84,19 @@ cd dotfiles
 - initialize git submodule.
   - in order to <a href="https://github.com/ryota-murakami/dotfiles/tree/master/.vim/bundle" target="_blank">neobundle.vim</a>.
 
+**Keep one Vite+ Node.js version in fish**
+
+With Vite+ and Python 3 installed, run `node_upgrade` to preview the latest
+24.x release. Run `node_upgrade --apply` to switch, or specify a different
+major with `node_upgrade --major 26 --apply`.
+
+The function sets the Vite+ default and exports `VP_NODE_VERSION` as a fish
+universal variable. This overrides project pins in fish. It migrates global
+packages, updates Claude Code and Gemini MCP commands, and reloads affected
+user LaunchAgents. It also updates OpenClaw's Gateway and browser registrations.
+If a process still uses an old runtime, restart that process and rerun
+`node_upgrade --apply`. Cleanup only removes idle Vite+ Node.js versions.
+
 ## 7. Install Vim plugins
 
 open `.vimrc`, execute folllowing.
@@ -139,6 +152,7 @@ Available skills:
 - [agent-home-cleanup](skills/agent-home-cleanup/SKILL.md)
 - [apollousa](skills/apollousa/SKILL.md)
 - [ci-setup](skills/ci-setup/SKILL.md)
+- [clean-my-mac](skills/clean-my-mac/SKILL.md)
 - [coderabbit-resolver](skills/coderabbit-resolver/SKILL.md)
 - [electron-release](skills/electron-release/SKILL.md)
 - [laststance-publish-skill](skills/laststance-publish-skill/SKILL.md)
