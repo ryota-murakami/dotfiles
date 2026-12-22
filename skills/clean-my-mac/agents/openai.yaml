@@ -1,0 +1,4 @@
+interface:
+  display_name: "Clean My Mac"
+  short_description: "Find and delete files this Mac no longer needs"
+  default_prompt: "Use $clean-my-mac to survey this Mac for files it no longer needs, ask me which groups to delete, and report what was freed."
