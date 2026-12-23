@@ -61,3 +61,4 @@ usage_tracking2.json
 wallaby.js
 
 **/.claude/settings.local.json
+.firecrawl/
