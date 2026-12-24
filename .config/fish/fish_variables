@@ -2,6 +2,7 @@
 # VERSION: 3.0
 SETUVAR --export HOMEBREW_NO_ASK:1
 SETUVAR --export PYENV_ROOT:/Users/ryotamurakami/\x2epyenv
+SETUVAR --export VP_NODE_VERSION:24\x2e24\x2e0
 SETUVAR __fish_init_2_39_8:\x1d
 SETUVAR __fish_init_2_3_0:\x1d
 SETUVAR __fish_initialized:4300

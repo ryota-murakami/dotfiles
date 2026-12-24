@@ -20,13 +20,11 @@
 # Note: Fish automatically sources conf.d/*.fish and auto-loads functions/
 # =============================================================================
 
-
 # Added by OrbStack: command-line tools and integration
 # This won't be added again if you remove it.
 source ~/.orbstack/shell/init2.fish 2>/dev/null || :
 
 fish_add_path -gm /Users/ryotamurakami/go/bin
-
 
 # The next line updates PATH for the Google Cloud SDK.
 if [ -f '/Users/ryotamurakami/Downloads/google-cloud-sdk/path.fish.inc' ]; . '/Users/ryotamurakami/Downloads/google-cloud-sdk/path.fish.inc'; end
@@ -52,5 +50,4 @@ test -f "/Users/ryotamurakami/.openclaw/completions/openclaw.fish"; and source "
 # 1Password Shell Plugins: doctl reads its DigitalOcean token from 1Password (Touch ID) instead of a saved config
 test -f ~/.config/op/plugins.sh; and source ~/.config/op/plugins.sh
 
-# conf.d より後に評価されるこの位置で最終順序を固定する
-source "$HOME/.vite-plus/env.fish"
+test -f "$HOME/.vite-plus/env.fish"; and source "$HOME/.vite-plus/env.fish"
