@@ -7,7 +7,6 @@ tap "cirruslabs/cli", trusted: { formulae: ["tart"] }
 tap "homebrew/core"
 tap "ibigio/tap", trusted: true
 tap "jazzyalex/agent-sessions", trusted: { casks: ["agent-sessions"] }
-tap "laststance/tap", trusted: true
 tap "meta/fb", "https://github.com/meta/homebrew-fb.git", trusted: true
 tap "mobile-dev-inc/tap", trusted: true
 tap "ngrok/ngrok", trusted: true
@@ -355,8 +354,6 @@ cask "launchie"
 cask "lexicon-dj"
 # Deep clean, analyze, and optimize app
 cask "mole-app"
-# Per-app zoom for applications
-cask "laststance/tap/multi-scale", trusted: true
 # Interactive terminal coding agent
 cask "muse-code"
 # Reverse proxy, secure introspectable tunnels to localhost
