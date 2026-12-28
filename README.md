@@ -158,6 +158,7 @@ Available skills:
 - [laststance-publish-skill](skills/laststance-publish-skill/SKILL.md)
 - [load](skills/load/SKILL.md)
 - [oss-repo-setup](skills/oss-repo-setup/SKILL.md)
+- [readme-terminal-video](skills/readme-terminal-video/SKILL.md)
 - [save](skills/save/SKILL.md)
 - [save-my-skill](skills/save-my-skill/SKILL.md)
 

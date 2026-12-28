@@ -1,0 +1,22 @@
+# Claude Code writes main.go in the left pane of v; Neovim shows it in the right pane. About 35 s.
+LEFT, RIGHT = (0, 56), (57, 112)
+wait(r'\$ '); pump(1.2); mark('start')
+typ('v'); pump(0.5); enter()
+wait(r'\$ ', RIGHT); pump(1)
+typ('claude'); pump(0.3); enter()
+wait('❯', LEFT); pump(1.5)
+if 'Trust this folder' in text(LEFT): key('Down', 'Enter'); wait('accept edits', LEFT); pump(1.5)
+
+typ('Create main.go: a tiny todo CLI with add and list'); pump(0.5); enter(); mark('ask 1')
+while not (cwd / 'main.go').exists(): pump(0.1)
+mark('written 1')
+wait('esc to interrupt', LEFT, gone=True); pump(1); snap('first answer')
+key('C-g', 'Right')
+typ('nvim main.go'); pump(0.3); enter(); wait('package main', RIGHT); pump(1.6)
+key('C-d', 'C-d', gap=1.1)
+
+key('C-g', 'Left')
+typ('Add a done command'); pump(0.4); enter(); mark('ask 2')
+pump(3); wait('esc to interrupt', LEFT, gone=True); pump(1); mark('done 2')
+key('C-g', 'Right')
+typ('/"done"'); enter(); pump(2.5); snap('end')
