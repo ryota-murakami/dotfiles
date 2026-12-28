@@ -48,19 +48,24 @@ case "$*" in
       printf 'build|%s\nCodeRabbit|pass|SUCCESS\n' "${FAKE_BUILD:-pass|SUCCESS}"
     fi ;;
   "pr checks"*)
-    echo "fake checks" ;;
+    echo "fake checks"
+    # Like the real gh: exit 8 while a check is pending.
+    case "${FAKE_CHECKS:-}" in *"|pending|"*) exit 8 ;; esac ;;
   "api repos/"*"/statuses"*)
     printf '%s\n' "${FAKE_CR_DESC-Review rate limited}" ;;
   "api repos/"*"/check-runs"*)
     printf '%s\n' "${FAKE_CR_RUN_TITLE-}" ;;
   "api repos/"*"/issues/"*"/comments"*)
+    if [ "${FAKE_ISSUE_COMMENTS_API_FAIL:-0}" = "1" ]; then
+      echo "HTTP 502 Bad Gateway" >&2
+      exit 1
+    fi
+    filter=$(jq_filter "$@") || filter="."
     if [ -n "${FAKE_COMMENT_FILE:-}" ] && [ -f "$FAKE_COMMENT_FILE" ]; then
-      base64 < "$FAKE_COMMENT_FILE" | tr -d '\n'
-      printf '\n'
+      cat "$FAKE_COMMENT_FILE"
     else
-      printf '%s' "${FAKE_COMMENT:-Rate limit exceeded. Please wait 12 minutes before requesting another review.}" | base64 | tr -d '\n'
-      printf '\n'
-    fi ;;
+      printf '%s' "${FAKE_COMMENT:-Rate limit exceeded. Please wait 12 minutes before requesting another review.}"
+    fi | jq -Rs --arg login "${FAKE_COMMENT_AUTHOR:-coderabbitai[bot]}" '[{id: 900, user: {login: $login}, body: .}]' | jq -r "$filter" ;;
   "api repos/"*"/pulls/"*"/reviews"*)
     if [ "${FAKE_REVIEWS_API_FAIL:-0}" = "1" ]; then
       echo "HTTP 502 Bad Gateway" >&2

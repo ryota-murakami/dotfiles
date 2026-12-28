@@ -10,9 +10,9 @@
 # 1. Default merge gate (after fixing initial findings and pushing):
 #    - Waits for all non-CodeRabbit CI checks on HEAD to finish green (no fail, cancel, or pending).
 #    - Confirms an initial review exists for the PR: either any CodeRabbit bot review on the PR
-#      (APPROVED, CHANGES_REQUESTED, non-empty review body, or inline review comments), or a
-#      verified fallback initial review (CR_CLI_LOG or CR_OCR_SHA covering a commit on this PR
-#      that equals or precedes HEAD).
+#      (APPROVED, CHANGES_REQUESTED, non-empty review body, or inline review comments), its
+#      summary comment saying the review found nothing, or a verified fallback initial review
+#      (CR_CLI_LOG or CR_OCR_SHA covering a commit on this PR that equals or precedes HEAD).
 #    - Prints `VERIFIED_SHA=<HEAD>` on exit 0.
 #
 # 2. Initial review wait (`CR_WAIT_INITIAL_REVIEW=1`, before auditing initial findings):
@@ -89,12 +89,13 @@ fetch_checks() {
 
 # Count valid initial CodeRabbit reviews on this PR across any commit_id.
 # Recognizes APPROVED, CHANGES_REQUESTED (even with empty body), non-empty review bodies,
-# and empty-bodied COMMENTED reviews that still posted inline review comments.
+# and empty-bodied COMMENTED reviews that still posted inline review comments. A review with
+# zero findings posts no review object, so its summary comment counts as well.
 # Distinguishes GitHub API failure (returns 1) from a genuine 0-review history (returns 0).
 #
 # @returns 0 on API success (prints count to stdout), 1 on API failure
 count_pr_reviews() {
-  local review_ids review_count comment_ids comment_count
+  local review_ids review_count comment_ids comment_count clean_ids
   if ! review_ids=$(gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER/reviews?per_page=100" --paginate \
     --jq '.[] | select((.user.login == "coderabbitai" or .user.login == "coderabbitai[bot]") and (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or ((.body // "") | length) > 0)) | .id' 2>/dev/null); then
     return 1
@@ -112,6 +113,16 @@ count_pr_reviews() {
   fi
   comment_count=$(count "$comment_ids" '.')
   if [ "$comment_count" -gt 0 ]; then
+    echo "1"
+    return 0
+  fi
+
+  # A review with zero findings leaves only this line in CodeRabbit's summary comment.
+  if ! clean_ids=$(gh api "repos/$OWNER/$REPO/issues/$PR_NUMBER/comments?per_page=100" --paginate \
+    --jq '.[] | select((.user.login == "coderabbitai" or .user.login == "coderabbitai[bot]") and ((.body // "") | test("(^|\n)No actionable comments were generated in the recent review"))) | .id' 2>/dev/null); then
+    return 1
+  fi
+  if [ -n "$clean_ids" ]; then
     echo "1"
   else
     echo "0"
@@ -461,5 +472,7 @@ done
 echo ""
 echo "Timeout after ${MAX_WAIT}s. Current status:"
 echo "TIMEOUT_REASON=$TIMEOUT_REASON"
-gh pr checks "$PR_NUMBER" --repo "$OWNER/$REPO" 2>/dev/null || echo "(Unable to fetch checks)"
+# gh exits 8 while checks are pending, so judge by the output and not by the exit code.
+CHECK_TABLE=$(gh pr checks "$PR_NUMBER" --repo "$OWNER/$REPO" 2>/dev/null || true)
+printf '%s\n' "${CHECK_TABLE:-(Unable to fetch checks)}"
 exit 2

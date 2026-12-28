@@ -47,3 +47,4 @@ coderabbit review --agent --committed --base-commit <merge-base> --fresh
 - **Nitpick comments**: Lower-priority suggestions (`_🔧 Nitpick_`).
 - **Outside-diff comments**: Embedded in `PullRequestReview.body` (no `PRRT_` ID); track in the audit table.
 - **Walkthrough / summary comment**: Issue comment edited in place by CodeRabbit (not a review object).
+- **Review with zero findings**: CodeRabbit may post no `PullRequestReview` at all. The only sign is the line `No actionable comments were generated in the recent review` in the summary comment. `scripts/check-ci-status.sh` counts it as the initial review.

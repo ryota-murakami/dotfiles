@@ -110,7 +110,8 @@ def run(name, args, expect, env=None, contains=(), absent=(), cwd=REPO):
     e["FAKE_PR_COMMITS"] = f"{INITIAL_COMMIT}\n{HEAD}"
     for k in ("CR_CLI_LOG", "CR_CLI_ACCEPT", "CR_CLI_MODE", "CR_OCR_SHA", "CR_WAIT_INITIAL_REVIEW",
               "CR_POST_GRACE_POLLS", "CR_CLI_BIN", "FAKE_BUILD", "FAKE_CHECKS", "FAKE_CR_DESC",
-              "FAKE_CR_RUN_TITLE", "FAKE_COMMENT", "FAKE_COMMENT_FILE", "FAKE_REVIEW_IDS",
+              "FAKE_CR_RUN_TITLE", "FAKE_COMMENT", "FAKE_COMMENT_FILE", "FAKE_COMMENT_AUTHOR",
+              "FAKE_ISSUE_COMMENTS_API_FAIL", "FAKE_REVIEW_IDS",
               "FAKE_REVIEWS_JSON", "FAKE_REVIEWS_API_FAIL", "FAKE_REVIEWS_DELAY_POLLS",
               "FAKE_PR_COMMENTS_JSON", "FAKE_PR_COMMENTS_API_FAIL", "FAKE_PR_COMMITS_API_FAIL",
               "FAKE_COMPARE_STATUS", "FAKE_HEAD_FIRST", "FAKE_HEAD_LATER",
@@ -229,6 +230,10 @@ C = [os.path.join(S, "check-ci-status.sh"), "o", "r", "1", "20"]
 C_SHORT = [os.path.join(S, "check-ci-status.sh"), "o", "r", "1", "2"]
 WALKTHROUGH = "<!-- walkthrough_start -->\n## Walkthrough\nok"
 NO_BOT_REVIEW = {"FAKE_REVIEWS_JSON": "[]"}
+CLEAN_LINE = "No actionable comments were generated in the recent review."
+CLEAN_SUMMARY = ("<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
+                 "<!-- recent_review_status_start -->\n\n" + CLEAN_LINE + "\n\n"
+                 "<!-- recent_review_status_end -->\n" + WALKTHROUGH)
 
 # Core incremental-review-OFF flow
 run("gate: initial review exists + no CodeRabbit check on fix HEAD + CI green -> passes immediately", C, 0,
@@ -261,7 +266,7 @@ run("gate: large (>200KB) walkthrough comment does not false-positive as rate-li
     contains=["REVIEW_MISSING_REASON=no_review_object"], absent=["REVIEW_MISSING_REASON=rate_limited"])
 run("gate: initial review exists + pending CI -> waits and times out with ci_pending", C_SHORT, 2,
     env={"FAKE_CHECKS": "build|pending|IN_PROGRESS", "FAKE_REVIEW_IDS": "101"},
-    contains=["TIMEOUT_REASON=ci_pending"], absent=["All checks passed."])
+    contains=["TIMEOUT_REASON=ci_pending", "fake checks"], absent=["All checks passed.", "Unable to fetch checks"])
 run("gate: initial review exists + failed CI -> blocks with exit 1", C, 1,
     env={"FAKE_CHECKS": "build|fail|FAILURE", "FAKE_REVIEW_IDS": "101"},
     contains=["1 check(s) did not pass", "- build: fail (FAILURE)"])
@@ -312,11 +317,33 @@ run("gate: 0 bot reviews + failed CI blocks before missing-review exit 3", C, 1,
     env={**NO_BOT_REVIEW, "FAKE_BUILD": "fail|FAILURE"},
     contains=["- build: fail (FAILURE)"], absent=["cli-review.sh"])
 
+# A review with zero findings posts only a summary comment, no review object
+run("gate: 0 bot reviews + summary comment says the review found nothing -> passes", C, 0,
+    env={**NO_BOT_REVIEW, "FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": CLEAN_SUMMARY},
+    contains=["initial CodeRabbit review exists", "VERIFIED_SHA=" + HEAD], absent=["REVIEW_MISSING_REASON"])
+run("gate: clean summary comment + failed CI -> still blocks with exit 1", C, 1,
+    env={**NO_BOT_REVIEW, "FAKE_BUILD": "fail|FAILURE", "FAKE_COMMENT": CLEAN_SUMMARY},
+    contains=["- build: fail (FAILURE)"], absent=["VERIFIED_SHA="])
+run("gate: a person writing the clean-review line does not count as a review", C, 3,
+    env={**NO_BOT_REVIEW, "FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": CLEAN_LINE,
+         "FAKE_COMMENT_AUTHOR": "someone"},
+    contains=["REVIEW_MISSING_REASON=no_review_object"], absent=["VERIFIED_SHA="])
+run("gate: CodeRabbit quoting the clean-review line mid-sentence does not count as a review", C, 3,
+    env={**NO_BOT_REVIEW, "FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": "> You asked about: " + CLEAN_LINE},
+    contains=["REVIEW_MISSING_REASON=no_review_object"], absent=["VERIFIED_SHA="])
+run("gate: issue comments API error retries and times out instead of dropping bot with exit 3", C_SHORT, 2,
+    env={**NO_BOT_REVIEW, "FAKE_CR_DESC": "Review completed", "FAKE_ISSUE_COMMENTS_API_FAIL": "1"},
+    contains=["Failed to fetch PR reviews", "TIMEOUT_REASON=api_error"], absent=["REVIEW_MISSING_REASON"])
+
 # Initial review wait mode (`CR_WAIT_INITIAL_REVIEW=1`): skips CI wait
 WAIT_INITIAL = {"CR_WAIT_INITIAL_REVIEW": "1"}
 run("wait-initial: review already exists passes even while CI is pending", C_SHORT, 0,
     env={**WAIT_INITIAL, "FAKE_CHECKS": "build|pending|IN_PROGRESS", "FAKE_REVIEW_IDS": "101"},
     contains=["Initial CodeRabbit review present", "INITIAL_REVIEW_COUNT=1"])
+run("wait-initial: summary comment says the review found nothing -> review present", C_SHORT, 0,
+    env={**WAIT_INITIAL, **NO_BOT_REVIEW, "FAKE_CHECKS": "build|pending|IN_PROGRESS\nCodeRabbit|pass|SUCCESS",
+         "FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": CLEAN_SUMMARY},
+    contains=["INITIAL_REVIEW_COUNT=1"], absent=["REVIEW_MISSING_REASON"])
 run("wait-initial: publication delay after check completion is absorbed by grace polls", C, 0,
     env={**WAIT_INITIAL, "CR_POST_GRACE_POLLS": "2", "FAKE_REVIEWS_DELAY_POLLS": "1",
          "FAKE_CR_DESC": "Review completed", "FAKE_COMMENT": WALKTHROUGH},
