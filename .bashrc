@@ -41,4 +41,11 @@ fi
 
 # Vite+ bin (https://viteplus.dev)
 . "$HOME/.vite-plus/env"
+
+# Add ~/.local/bin to PATH so commands there (openclaw, claude, etc.) can run.
+# Login shells get it from ~/.path; this covers other interactive shells.
+case ":$PATH:" in
+	*":$HOME/.local/bin:"*) ;;
+	*) export PATH="$PATH:$HOME/.local/bin" ;;
+esac
 export PATH="/Users/ryotamurakami/.local/share/sentry-devenv/bin:$PATH"
