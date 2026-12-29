@@ -10,7 +10,6 @@ eas-cli
 envinfo
 skills
 vercel
-openclaw
 @tavily/cli
 firecrawl-cli
 rimraf
