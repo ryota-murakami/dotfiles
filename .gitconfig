@@ -84,6 +84,7 @@
 	machineId = cli/68686b9ec0174d97b91b7968d6039c2f
 [safe]
 	directory = /Users/ryotamurakami/actions-runner/nativew/_work/nativew/nativew
+	directory = /Users/ryotamurakami/actions-runner-doramuse/_work/DoraMuse/DoraMuse
 [credential "https://origin.cursor.com/git"]
 	helper = 
 	helper = !/Users/ryotamurakami/.local/bin/origin credential-helper
