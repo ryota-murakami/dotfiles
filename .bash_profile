@@ -67,4 +67,3 @@ eval "$(zoxide init bash)"
 
 # Vite+ bin (https://viteplus.dev)
 . "$HOME/.vite-plus/env"
-export PATH="/Users/ryotamurakami/.local/share/sentry-devenv/bin:$PATH"

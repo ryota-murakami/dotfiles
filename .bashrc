@@ -48,4 +48,3 @@ case ":$PATH:" in
 	*":$HOME/.local/bin:"*) ;;
 	*) export PATH="$PATH:$HOME/.local/bin" ;;
 esac
-export PATH="/Users/ryotamurakami/.local/share/sentry-devenv/bin:$PATH"
