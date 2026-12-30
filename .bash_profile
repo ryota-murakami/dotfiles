@@ -32,8 +32,8 @@ export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
 export FZF_ALT_C_COMMAND="fd --type=d --hidden --strip-cwd-prefix --exclude .git"
 
 # gitコマンド補完
-source /usr/local/etc/bash_completion.d/git-prompt.sh
-source /usr/local/etc/bash_completion.d/git-completion.bash
+[ -r /opt/homebrew/etc/bash_completion.d/git-prompt.sh ] && source /opt/homebrew/etc/bash_completion.d/git-prompt.sh
+[ -r /opt/homebrew/etc/bash_completion.d/git-completion.bash ] && source /opt/homebrew/etc/bash_completion.d/git-completion.bash
 
 ### 関数定義
 # パスワードのランダム生成
@@ -59,7 +59,6 @@ geneditconf() {
 
 # ツール初期化（Fish shellから移植）
 eval "$(direnv hook bash)"
-eval "$(pyenv init -)"
 eval "$(zoxide init bash)"
 
 # Cargo environment (separate from PATH for proper initialization)

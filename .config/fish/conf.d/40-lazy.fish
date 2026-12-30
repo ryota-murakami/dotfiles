@@ -25,7 +25,7 @@
 #
 # HOW IT WORKS:
 #   1. Wrapper function intercepts the command
-#   2. Loads the actual tool (pyenv init, OrbStack init, etc.)
+#   2. Loads the actual tool (OrbStack init, etc.)
 #   3. Removes the wrapper function (functions -e)
 #   4. Executes the original command with arguments
 #
