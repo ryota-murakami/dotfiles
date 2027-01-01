@@ -2650,10 +2650,6 @@
   },
   {
     "key": "cmd+l",
-    "command": "workbench.action.toggleAuxiliaryBar",
-  },
-  {
-    "key": "cmd+l",
     "command": "-composer.sendToAgent",
     "when": "editorHasPromptBar && editorPromptBarFocused",
   },
@@ -3088,5 +3084,29 @@
   {
     "key": "ctrl+cmd+m",
     "command": "editor.emmet.action.matchTag"
+  },
+  {
+    "key": "cmd+l",
+    "command": "-workbench.action.browser.focusUrlInput",
+    "when": "activeEditor == 'workbench.editor.browser'"
+  },
+  {
+    "key": "ctrl+cmd+i",
+    "command": "-workbench.action.chat.open",
+    "when": "!chatSetupDisabledInWorkspace && !chatSetupHidden"
+  },
+  {
+    "key": "ctrl+cmd+i",
+    "command": "-workbench.action.chat.showUpdateRequired",
+    "when": "workbench.panel.chat.updateRequired.active"
+  },
+  {
+    "key": "cmd+i",
+    "command": "-workbench.action.chat.toggleSpeechToText",
+    "when": "chatIsEnabled && chatSpeechToTextConfigured && inChatInput && !chatTranscriptProgressActive && !editorFocus && !notebookEditorFocused"
+  },
+  {
+    "key": "cmd+l",
+    "command": "workbench.action.chat.toggle"
   }
 ]
