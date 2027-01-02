@@ -1,5 +1,5 @@
 {
-  "extensions.installCooldownHours": 168,
+  "extensions.installCooldownHours": 0,
   // Window
   "window.autoDetectColorScheme": false,
   "window.titleBarStyle": "custom",
@@ -188,54 +188,49 @@
     "editor.defaultFormatter": "vscode.typescript-language-features"
   },
   // TypeScript & JavaScript
-  "javascript.format.insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces": true,
-  "javascript.inlayHints.parameterNames.enabled": "all",
-  "javascript.inlayHints.parameterNames.suppressWhenArgumentMatchesName": false,
-  "javascript.inlayHints.variableTypes.suppressWhenTypeMatchesName": false,
-  "javascript.preferGoToSourceDefinition": true,
-  "javascript.preferences.autoImportFileExcludePatterns": [
+  "js/ts.inlayHints.parameterNames.suppressWhenArgumentMatchesName": false,
+  "js/ts.locale": "en",
+  "js/ts.preferGoToSourceDefinition": true,
+  "js/ts.preferences.autoImportFileExcludePatterns": [
     "e2e"
   ],
-  "javascript.preferences.importModuleSpecifier": "non-relative",
-  "javascript.preferences.renameMatchingJsxTags": true,
-  "javascript.suggest.paths": true,
-  "javascript.suggestionActions.enabled": false,
-  "javascript.updateImportsOnFileMove.enabled": "always",
-  "js/ts.implicitProjectConfig.strictFunctionTypes": false,
-  "js/ts.implicitProjectConfig.strictNullChecks": false,
-  "typescript.format.insertSpaceAfterCommaDelimiter": false,
-  "typescript.format.insertSpaceAfterFunctionKeywordForAnonymousFunctions": false,
-  "typescript.format.insertSpaceAfterKeywordsInControlFlowStatements": false,
-  "typescript.format.insertSpaceAfterSemicolonInForStatements": false,
-  "typescript.format.insertSpaceAfterTypeAssertion": true,
-  "typescript.format.placeOpenBraceOnNewLineForControlBlocks": true,
-  "typescript.format.placeOpenBraceOnNewLineForFunctions": true,
-  "typescript.format.semicolons": "remove",
-  "typescript.implementationsCodeLens.enabled": true,
-  "typescript.implementationsCodeLens.showOnInterfaceMethods": true,
-  "typescript.inlayHints.parameterNames.enabled": "literals",
-  "typescript.inlayHints.parameterNames.suppressWhenArgumentMatchesName": false,
-  "typescript.locale": "en",
-  "typescript.preferGoToSourceDefinition": true,
-  "typescript.preferences.autoImportFileExcludePatterns": [
-    "e2e"
-  ],
-  "typescript.preferences.importModuleSpecifier": "non-relative",
-  "typescript.preferences.importModuleSpecifierEnding": "minimal",
-  "typescript.preferences.preferTypeOnlyAutoImports": true,
-  "typescript.preferences.renameMatchingJsxTags": true,
-  "typescript.preferences.useAliasesForRenames": false,
-  "typescript.referencesCodeLens.enabled": true,
-  "typescript.referencesCodeLens.showOnAllFunctions": true,
-  "typescript.reportStyleChecksAsWarnings": false,
-  "typescript.suggest.completeFunctionCalls": true,
-  "typescript.suggest.paths": true,
-  "typescript.tsserver.maxTsServerMemory": 12440,
-  "typescript.tsserver.watchOptions": {
+  "js/ts.preferences.importModuleSpecifier": "non-relative",
+  "js/ts.preferences.preferTypeOnlyAutoImports": true,
+  "js/ts.preferences.renameMatchingJsxTags": true,
+  "js/ts.reportStyleChecksAsWarnings": false,
+  "js/ts.suggest.paths": true,
+  "js/ts.tsserver.maxMemory": 12440,
+  "js/ts.tsserver.watchOptions": {
     "watchFile": "useFsEvents",
     "watchDirectory": "useFsEvents"
   },
-  "typescript.updateImportsOnFileMove.enabled": "always",
+  "js/ts.updateImportsOnFileMove.enabled": "always",
+  "[javascript][javascriptreact]": {
+    "js/ts.format.insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces": true,
+    "js/ts.inlayHints.parameterNames.enabled": "all",
+    "js/ts.inlayHints.variableTypes.suppressWhenTypeMatchesName": false,
+    "js/ts.suggestionActions.enabled": false
+  },
+  "[typescript][typescriptreact]": {
+    "js/ts.format.insertSpaceAfterCommaDelimiter": false,
+    "js/ts.format.insertSpaceAfterFunctionKeywordForAnonymousFunctions": false,
+    "js/ts.format.insertSpaceAfterKeywordsInControlFlowStatements": false,
+    "js/ts.format.insertSpaceAfterSemicolonInForStatements": false,
+    "js/ts.format.insertSpaceAfterTypeAssertion": true,
+    "js/ts.format.placeOpenBraceOnNewLineForControlBlocks": true,
+    "js/ts.format.placeOpenBraceOnNewLineForFunctions": true,
+    "js/ts.format.semicolons": "remove",
+    "js/ts.implementationsCodeLens.enabled": true,
+    "js/ts.implementationsCodeLens.showOnInterfaceMethods": true,
+    "js/ts.inlayHints.parameterNames.enabled": "literals",
+    "js/ts.preferences.importModuleSpecifierEnding": "minimal",
+    "js/ts.preferences.useAliasesForRenames": false,
+    "js/ts.referencesCodeLens.enabled": true,
+    "js/ts.referencesCodeLens.showOnAllFunctions": true,
+    "js/ts.suggest.completeFunctionCalls": true
+  },
+  "js/ts.implicitProjectConfig.strictFunctionTypes": false,
+  "js/ts.implicitProjectConfig.strictNullChecks": false,
   // CSS / Less / SCSS lint
   "css.lint.emptyRules": "ignore",
   "css.lint.propertyIgnoredDueToDisplay": "ignore",
@@ -298,101 +293,6 @@
   "git.enableSmartCommit": true,
   "git.openRepositoryInParentFolders": "never",
   "git.suggestSmartCommit": true,
-  // GitLens
-  "gitlens.ai.gitkraken.model": "gemini:gemini-2.5-flash",
-  "gitlens.ai.model": "gitkraken",
-  "gitlens.currentLine.pullRequests.enabled": false,
-  "gitlens.gitCommands.search.showResultsInSideBar": false,
-  "gitlens.gitCommands.skipConfirmations": [
-    "fetch:command",
-    "stash-push:command",
-    "switch:command"
-  ],
-  "gitlens.gitkraken.mcp.autoEnabled": false,
-  "gitlens.hovers.enabled": false,
-  "gitlens.launchpad.indicator.enabled": false,
-  "gitlens.menus": {
-    "editor": {
-      "blame": true,
-      "clipboard": true,
-      "compare": true,
-      "history": true,
-      "remote": true
-    },
-    "editorGroup": {
-      "blame": true,
-      "compare": true
-    },
-    "editorGutter": {
-      "compare": false,
-      "remote": false,
-      "share": false
-    },
-    "editorTab": {
-      "clipboard": true,
-      "compare": true,
-      "history": true,
-      "remote": true
-    },
-    "explorer": {
-      "clipboard": false,
-      "compare": false,
-      "history": false,
-      "remote": false
-    },
-    "ghpr": {
-      "worktree": true
-    },
-    "scm": {
-      "graph": true
-    },
-    "scmRepositoryInline": {
-      "graph": true,
-      "stash": false
-    },
-    "scmRepository": {
-      "authors": true,
-      "generateCommitMessage": true,
-      "graph": false
-    },
-    "scmGroupInline": {
-      "stash": true
-    },
-    "scmGroup": {
-      "compare": true,
-      "openClose": true,
-      "stash": true
-    },
-    "scmItemInline": {
-      "stash": false
-    },
-    "scmItem": {
-      "clipboard": true,
-      "compare": true,
-      "history": true,
-      "remote": true,
-      "share": true,
-      "stash": true
-    }
-  },
-  "gitlens.views.commitDetails.files.compact": true,
-  "gitlens.views.commitDetails.files.icon": "type",
-  "gitlens.views.commitDetails.files.layout": "list",
-  "gitlens.views.commitDetails.files.threshold": 5,
-  "gitlens.views.scm.grouped.views": {
-    "commits": true,
-    "branches": true,
-    "remotes": true,
-    "stashes": true,
-    "tags": true,
-    "worktrees": true,
-    "contributors": true,
-    "fileHistory": true,
-    "repositories": true,
-    "searchAndCompare": false,
-    "launchpad": false
-  },
-  "gitlens.virtualRepositories.enabled": false,
   // Terminal
   "terminal.integrated.defaultProfile.osx": "fish",
   "terminal.integrated.enablePersistentSessions": false,
@@ -474,7 +374,6 @@
   // Extensions
   "extensions.gallery.serviceUrl": "https://marketplace.visualstudio.com/_apis/public/gallery",
   "extensions.ignoreRecommendations": true,
-  "cursor.composer.shouldShowMarkdownHoverParticipantActions2": true,
   "cursor.composer.usageSummaryDisplay": "always",
   "cursor.cpp.disabledLanguages": [],
   "cursor.cpp.enablePartialAccepts": true,
@@ -498,9 +397,6 @@
     "**/.ssh/id_*"
   ],
   "cursor.rpcFileLogger.enabled": true,
-  "cursor.semanticSearch.includeCommitsWithFiles": true,
-  "cursor.terminal.usePreviewBox": true,
-  "cursor.windowSwitcher.sidebarHoverCollapsed": true,
   // Playwright
   "playwright.reuseBrowser": true,
   "playwright.runGlobalSetupOnEachRun": false,
@@ -572,29 +468,6 @@
     "disabled": false,
     "snippet": "`${TM_SELECTED_TEXT/['\"](.*?)['\"]/$1/g}`$0"
   },
-  // Copy To
-  "copyTo.presets": [
-    {
-      "label": "Universal",
-      "path": "/Users/ryotamurakami/utils/packages/universal"
-    },
-    {
-      "label": "Node",
-      "path": "/Users/ryotamurakami/utils/packages/node"
-    },
-    {
-      "label": "Next React",
-      "path": "/Users/ryotamurakami/utils/packages/next-react"
-    },
-    {
-      "label": "Browser",
-      "path": "/Users/ryotamurakami/utils/packages/browser"
-    },
-    {
-      "label": "Type",
-      "path": "/Users/ryotamurakami/utils/packages/type"
-    }
-  ],
   // Code Runner
   "code-runner.clearPreviousOutput": true,
   "code-runner.executorMap": {
@@ -611,8 +484,6 @@
   // Updates
   "update.mode": "silentlyApplyOnQuit",
   "update.releaseTrack": "dev",
-  // GitHub Pull Requests
-  "githubPullRequests.pullBranch": "never",
   // npm IntelliSense
   "npm-intellisense.scanDevDependencies": true,
   // Red Hat
@@ -628,15 +499,11 @@
     "**/.forgejo/workflows/*.yaml"
   ],
   "git.blame.editorDecoration.enabled": true,
-  "gitlens.currentLine.enabled": false,
   "workbench.editor.enablePreview": false,
-  "claudeCode.preferredLocation": "sidebar",
   "cursor.composer.queueMessageDefaultBehavior": "steer",
   "cursor.composer.queueManualSendBehavior2": "steer",
   "js/ts.tsserver.experimental.useBundledNode": false,
   "js/ts.tsdk.promptToUseWorkspaceVersion": true,
-  "claudeCode.hideOnboarding": true,
-  "coderabbit.selfHostedUrl": "",
   "commentAnchors.tags.separators": [
     "-",
     ":",
@@ -650,7 +517,6 @@
       "behavior": "anchor"
     }
   },
-  "python.defaultInterpreterPath": "/usr/local/bin/python3",
   // PHP 8.3. PATH の php は Homebrew の 8.5 なので、構文チェックと Intelephense は 8.3 に固定する
   "php.validate.executablePath": "/opt/homebrew/opt/php@8.3/bin/php",
   "php.validate.enable": false,
