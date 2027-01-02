@@ -1,10 +1,11 @@
 # =============================================================================
-# cleanup_home - Delete leftover dirs and files directly under ~
+# cleanup_home - Delete leftover dirs and files under ~
 # =============================================================================
 #
 # DESCRIPTION:
-#   Removes a fixed list of scratch dirs, generated images, and abandoned
-#   tool config dirs from $HOME. Targets are children of $HOME only.
+#   Removes a fixed list of scratch dirs, generated images, caches, and
+#   abandoned tool config dirs from $HOME. Most targets are direct children
+#   of $HOME. ~/.npm/_cacache and ~/.mcp-auth/mcp-remote-0.* are nested.
 #   Missing entries are skipped. Re-running is safe.
 #
 # USAGE:
@@ -12,60 +13,29 @@
 #
 # WHEN TO USE:
 #   After trying a tool or agent that left a dot-dir or scratch folder
-#   in $HOME and that tool is no longer in use.
+#   in $HOME and that tool is no longer in use. Run by hand; nothing calls it.
 #
 # NOTE:
-#   ~/go is included. Fish still prepends ~/go/bin in config.fish; that
-#   PATH entry is left as-is.
+#   Deletes at once with rm -rf: no prompt, no Trash.
+#   ~/.mcp-auth/mcp-remote-v1 (current OAuth tokens) and ~/.npm/_npx stay.
 #
 # =============================================================================
-function cleanup_home --description "Delete leftover scratch dirs and abandoned tool dirs directly under ~"
-    # Fixed allowlist. Names are a single path segment under $HOME.
+function cleanup_home --description "Delete leftover scratch dirs, caches and abandoned tool dirs under ~"
+    # Fixed allowlist. Paths are relative to $HOME.
     set -l targets \
-        src \
-        go \
-        intelephense \
         qa \
         qa-scratch \
         autoki-media \
         autoki-x-avatar-400.png \
         autoki-x-header-1500x500.png \
+        ml \
+        logs \
+        intelephense \
+        gitbox-backups \
         .tabnine \
-        .terramind \
-        .nx \
-        .next-devtools-mcp \
-        .neovate \
-        .mux \
-        .moxby \
-        .minimax \
         .tart \
         .trae \
-        .trae-cn \
         .tinycloud \
-        .claude.json.tmp.72356.b80283de11fb \
-        .claude.json.cua-backup-20261021T072416Z \
-        .profile.bak \
-        .app-store \
-        .agent-react-devtools \
-        .autohand \
-        .astrbot \
-        .codemaker \
-        .codestudio \
-        .forge \
-        .iflow \
-        .jazz \
-        .kode \
-        .lingma \
-        .mcpjam \
-        .posit \
-        .zencoder \
-        .continue \
-        .hermes \
-        .augment \
-        .codeartsdoer \
-        .codebuddy \
-        .cline \
-        .redocly \
         .aider-desk \
         .adal \
         .bob \
@@ -78,9 +48,7 @@ function cleanup_home --description "Delete leftover scratch dirs and abandoned 
         .pi \
         .pochi \
         .portless \
-        .grok \
         .qoder \
-        .kube \
         .qoder-cn \
         .qwen \
         .reasonix \
@@ -89,38 +57,49 @@ function cleanup_home --description "Delete leftover scratch dirs and abandoned 
         .rovodev \
         .sage \
         .snowflake \
-        .vibe \
-        .context-mode \
-        .convex \
-        .corelive-backups \
-        .commandcode \
-        .dev \
-        .dev-fast-review \
-        .dev-fast-review-shared \
-        .devframe \
-        .dotagents \
-        .gemini \
-        .glide \
-        .gradle \
-        .gshot \
-        .gstack-brain-worktree \
-        .gsutil \
-        .hyperframes \
-        .inferencesh \
         .kiro \
-        .media \
-        .moss \
-        .socket \
-        .swiftpm
+        .voiceos-claude \
+        .tig_history \
+        .smart-whisper \
+        .opencodereview \
+        .openclaw.update-captures \
+        .pencil \
+        .sentry \
+        .codeown \
+        .finicky.js \
+        .emulator_console_auth_token \
+        .crit \
+        .cline \
+        .android \
+        .claude.json.backup \
+        .electron-gyp \
+        .expo \
+        .maestro \
+        .next-devtools-mcp \
+        .nx \
+        .clean-my-mac \
+        .kube \
+        .bundle \
+        .pnpm-state \
+        .gnupg \
+        .shell-ai \
+        .npm/_cacache \
+        .matplotlib
+
+    # Old per-version mcp-remote stores. mcp-remote-v1 is live and does not match.
+    for old_store in $HOME/.mcp-auth/mcp-remote-0.*
+        set -a targets (string replace -- "$HOME/" "" $old_store)
+    end
 
     set -l removed 0
     set -l absent 0
     set -l failed 0
 
-    # One exact child of $HOME per name. No globs, no nested search.
+    # One exact path under $HOME per name. No nested search.
     for name in $targets
-        if string match -q -r '[/]' -- $name
-            or string match -q -- '..' $name
+        # Refuse empty, absolute, "." and ".." paths so rm stays inside $HOME.
+        if test -z "$name"
+            or string match -q -r '^/|/$|(^|/)\.\.?(/|$)' -- $name
             echo "cleanup_home: refusing unsafe name: $name" >&2
             return 1
         end
